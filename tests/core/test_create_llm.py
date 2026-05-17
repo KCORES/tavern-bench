@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import json
+
+import respx
+from httpx import Response
 from inline_snapshot import snapshot
 from kosong.chat_provider.echo import EchoChatProvider
 from kosong.chat_provider.kimi import Kimi
 from kosong.contrib.chat_provider.openai_responses import OpenAIResponses
+from kosong.message import Message
 from pydantic import SecretStr
 
 from kimi_cli.config import LLMModel, LLMProvider
@@ -220,6 +225,117 @@ def test_create_llm_openai_legacy_disabled_reasoning_key():
     assert llm is not None
     assert isinstance(llm.chat_provider, OpenAILegacy)
     assert llm.chat_provider._reasoning_key == ""
+
+
+def test_create_llm_openai_legacy_preserve_empty_reasoning_default_off(monkeypatch):
+    from kosong.contrib.chat_provider.openai_legacy import OpenAILegacy
+
+    monkeypatch.delenv("KIMI_PRESERVE_EMPTY_REASONING_CONTENT", raising=False)
+    monkeypatch.delenv("BENCHMARK_PRESERVE_EMPTY_REASONING_CONTENT", raising=False)
+    provider = LLMProvider(
+        type="openai_legacy",
+        base_url="https://example.test/v1",
+        api_key=SecretStr("test-key"),
+    )
+    model = LLMModel(
+        provider="openai_legacy",
+        model="deepseek-reasoner",
+        max_context_size=128000,
+    )
+    llm = create_llm(provider, model)
+    assert llm is not None
+    assert isinstance(llm.chat_provider, OpenAILegacy)
+    assert llm.chat_provider._preserve_empty_reasoning_content is False
+
+
+def test_create_llm_openai_legacy_preserve_empty_reasoning_kimi_env(monkeypatch):
+    from kosong.contrib.chat_provider.openai_legacy import OpenAILegacy
+
+    monkeypatch.delenv("BENCHMARK_PRESERVE_EMPTY_REASONING_CONTENT", raising=False)
+    monkeypatch.setenv("KIMI_PRESERVE_EMPTY_REASONING_CONTENT", "1")
+    provider = LLMProvider(
+        type="openai_legacy",
+        base_url="https://example.test/v1",
+        api_key=SecretStr("test-key"),
+    )
+    model = LLMModel(
+        provider="openai_legacy",
+        model="deepseek-reasoner",
+        max_context_size=128000,
+    )
+    llm = create_llm(provider, model)
+    assert llm is not None
+    assert isinstance(llm.chat_provider, OpenAILegacy)
+    assert llm.chat_provider._preserve_empty_reasoning_content is True
+
+
+def test_create_llm_openai_legacy_preserve_empty_reasoning_benchmark_env(monkeypatch):
+    from kosong.contrib.chat_provider.openai_legacy import OpenAILegacy
+
+    monkeypatch.delenv("KIMI_PRESERVE_EMPTY_REASONING_CONTENT", raising=False)
+    monkeypatch.setenv("BENCHMARK_PRESERVE_EMPTY_REASONING_CONTENT", "on")
+    provider = LLMProvider(
+        type="openai_legacy",
+        base_url="https://example.test/v1",
+        api_key=SecretStr("test-key"),
+    )
+    model = LLMModel(
+        provider="openai_legacy",
+        model="deepseek-reasoner",
+        max_context_size=128000,
+    )
+    llm = create_llm(provider, model)
+    assert llm is not None
+    assert isinstance(llm.chat_provider, OpenAILegacy)
+    assert llm.chat_provider._preserve_empty_reasoning_content is True
+
+
+async def test_create_llm_openai_legacy_glm_thinking_mode(monkeypatch):
+    from kosong.contrib.chat_provider.openai_legacy import OpenAILegacy
+
+    monkeypatch.setenv("KIMI_BENCHMARK_MODE", "1")
+    monkeypatch.setenv("BENCHMARK_THINKING_MODE", "glm")
+    monkeypatch.setenv("BENCHMARK_RUN_REASONING_EFFORT", "max")
+    provider = LLMProvider(
+        type="openai_legacy",
+        base_url="https://open.bigmodel.cn/api/paas/v4",
+        api_key=SecretStr("test-key"),
+    )
+    model = LLMModel(
+        provider="openai_legacy",
+        model="glm-5.1",
+        max_context_size=128000,
+    )
+    llm = create_llm(provider, model)
+    assert llm is not None
+    assert isinstance(llm.chat_provider, OpenAILegacy)
+
+    with respx.mock(base_url="https://open.bigmodel.cn") as mock:
+        mock.post("/api/paas/v4/chat/completions").mock(
+            return_value=Response(
+                200,
+                json={
+                    "id": "chatcmpl-test",
+                    "object": "chat.completion",
+                    "created": 1,
+                    "model": "glm-5.1",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": {"role": "assistant", "content": "ok"},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                },
+            )
+        )
+        stream = await llm.chat_provider.generate("", [], [Message(role="user", content="Hi")])
+        async for _ in stream:
+            pass
+        body = json.loads(mock.calls.last.request.content.decode())
+        assert body["thinking"] == {"type": "enabled"}
+        assert "reasoning_effort" not in body
 
 
 def test_create_llm_openai_responses_custom_headers():

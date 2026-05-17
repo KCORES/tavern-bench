@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import os
 import sys
 import time
 import warnings
@@ -239,6 +240,19 @@ class KimiCLI:
             session_id=session.id,
             oauth=oauth,
         )
+        if os.environ.get("KIMI_BENCHMARK_MODE", "").strip().lower() in {"1", "true", "yes"}:
+            from kimi_cli.benchmark.config_merge import (
+                align_loop_control_with_benchmark_subject_steps,
+                max_subject_steps_from_env,
+            )
+            from kimi_cli.benchmark.metrics import reset_benchmark_metrics
+            from kimi_cli.benchmark.subject_counting import wrap_llm_for_benchmark_steps
+
+            reset_benchmark_metrics()
+            max_subject = max_subject_steps_from_env(None)
+            os.environ["KIMI_BENCHMARK_MAX_SUBJECT_STEPS"] = str(max_subject)
+            llm = wrap_llm_for_benchmark_steps(llm, max(1, max_subject))
+            align_loop_control_with_benchmark_subject_steps(config, max_subject)
         if llm is not None:
             logger.info("Using LLM provider: {provider}", provider=provider)
             logger.info("Using LLM model: {model}", model=model)

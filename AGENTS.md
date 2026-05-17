@@ -6,6 +6,7 @@
 - `make format`
 - `make check`
 - `make test`
+- `make benchmark-reports-integration-sillytavern` (opt-in: full `kimi benchmark reports` on SillyTavern sandbox + §5 stdio blackbox; requires `node_modules` in that sandbox)
 - `make ai-test`
 - `make build` / `make build-bin`
 

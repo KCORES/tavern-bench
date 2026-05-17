@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast, get_args
 
-from kosong.chat_provider import ChatProvider
+from kosong.chat_provider import ChatProvider, ThinkingEffort
 from pydantic import SecretStr
 
 from kimi_cli.constant import USER_AGENT
@@ -31,6 +31,42 @@ type ProviderType = Literal[
 
 type ModelCapability = Literal["image_in", "video_in", "thinking", "always_thinking"]
 ALL_MODEL_CAPABILITIES: set[ModelCapability] = set(get_args(ModelCapability.__value__))
+
+
+def _parse_benchmark_reasoning_effort_string(raw: str) -> ThinkingEffort:
+    """Normalize ``BENCHMARK_RUN_REASONING_EFFORT`` to a :class:`ThinkingEffort` value."""
+    s = raw.strip().lower()
+    if s in ("off", "none", "false", "disabled", "no"):
+        return "off"
+    if s in ("minimal", "low"):
+        return "low"
+    if s == "medium":
+        return "medium"
+    if s == "high":
+        return "high"
+    if s == "xhigh":
+        return "xhigh"
+    if s == "max":
+        return "max"
+    logger.warning("Unknown BENCHMARK_RUN_REASONING_EFFORT={r!r}, using high", r=raw)
+    return "high"
+
+
+def _preserve_empty_reasoning_content_from_env() -> bool:
+    """Opt-in: keep empty-string ``reasoning_content`` on OpenAI-compat round-trips.
+
+    Default is off (unset or any value other than 1/true/yes/on), matching Kimi CLI behavior
+    without these env vars. Some gateways (e.g. DeepSeek thinking mode) require the field even
+    when it is ``""``.
+    """
+    for key in (
+        "KIMI_PRESERVE_EMPTY_REASONING_CONTENT",
+        "BENCHMARK_PRESERVE_EMPTY_REASONING_CONTENT",
+    ):
+        raw = (os.environ.get(key) or "").strip().lower()
+        if raw in {"1", "true", "yes", "on"}:
+            return True
+    return False
 
 
 @dataclass(slots=True)
@@ -160,12 +196,20 @@ def create_llm(
                 if provider.reasoning_key is not None
                 else "reasoning_content"
             )
+            preserve_empty = _preserve_empty_reasoning_content_from_env()
+            if preserve_empty:
+                logger.info(
+                    "openai_legacy: preserve_empty_reasoning_content enabled "
+                    "(KIMI_PRESERVE_EMPTY_REASONING_CONTENT or "
+                    "BENCHMARK_PRESERVE_EMPTY_REASONING_CONTENT)"
+                )
             chat_provider = OpenAILegacy(
                 model=model.model,
                 base_url=provider.base_url,
                 api_key=resolved_api_key,
                 reasoning_key=reasoning_key,
                 default_headers=dict(provider.custom_headers) if provider.custom_headers else None,
+                preserve_empty_reasoning_content=preserve_empty,
             )
         case "openai_responses":
             from kosong.contrib.chat_provider.openai_responses import OpenAIResponses
@@ -239,15 +283,52 @@ def create_llm(
 
     capabilities = derive_model_capabilities(model)
 
+    benchmark_mode = os.environ.get("KIMI_BENCHMARK_MODE", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+    bench_effort: ThinkingEffort | None = None
+    bench_thinking_style = "openai"
+    if benchmark_mode:
+        raw_e = (os.environ.get("BENCHMARK_RUN_REASONING_EFFORT") or "high").strip().lower()
+        bench_effort = _parse_benchmark_reasoning_effort_string(raw_e)
+        raw_s = (os.environ.get("BENCHMARK_THINKING_MODE") or "openai").strip().lower()
+        bench_thinking_style = raw_s if raw_s in ("openai", "deepseek", "glm") else "openai"
+
     # Apply thinking if specified or if model always requires thinking
-    thinking_on = "always_thinking" in capabilities or (
-        thinking is True and "thinking" in capabilities
-    )
-    if thinking_on:
-        chat_provider = chat_provider.with_thinking("high")
-    elif thinking is False:
+    if benchmark_mode and bench_effort is not None:
+        thinking_on = bench_effort != "off"
+    else:
+        thinking_on = "always_thinking" in capabilities or (
+            thinking is True and "thinking" in capabilities
+        )
+
+    glm_thinking_mode = benchmark_mode and bench_thinking_style == "glm"
+    if thinking_on and not glm_thinking_mode:
+        effort: ThinkingEffort
+        if benchmark_mode and bench_effort is not None and bench_effort != "off":
+            effort = bench_effort
+        else:
+            effort = "high"
+        chat_provider = chat_provider.with_thinking(effort)
+    elif not glm_thinking_mode and (
+        thinking is False or (benchmark_mode and bench_effort == "off")
+    ):
         chat_provider = chat_provider.with_thinking("off")
     # If thinking is None and model doesn't always think, leave as-is (default behavior)
+
+    # DeepSeek thinking mode (OpenAI-format): ``reasoning_effort`` + ``extra_body.thinking.type``
+    # https://api-docs.deepseek.com/guides/thinking_mode
+    # GLM thinking mode: ``extra_body.thinking.type`` only (no OpenAI ``reasoning_effort``).
+    if (
+        benchmark_mode
+        and bench_thinking_style in {"deepseek", "glm"}
+        and provider.type == "openai_legacy"
+    ):
+        chat_provider = chat_provider.with_generation_kwargs(
+            extra_body={"thinking": {"type": "enabled" if thinking_on else "disabled"}}
+        )
 
     # Apply Moonshot-specific ``thinking.keep`` (preserved thinking) only when
     # the model is actually in thinking mode; otherwise the API would see a

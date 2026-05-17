@@ -1,0 +1,1056 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>KCORES 基准测试报告</title>
+  <style>
+    @font-face {
+      font-family: 'Sarasa Fixed SC';
+      src: local('Sarasa Fixed SC'),
+           local('Sarasa Fixed SC Regular'),
+           local('更纱黑体 Fixed SC');
+      font-weight: 400;
+      font-style: normal;
+    }
+    @font-face {
+      font-family: 'Sarasa Fixed SC';
+      src: local('Sarasa Fixed SC Bold'),
+           local('更纱黑体 Fixed SC Bold');
+      font-weight: 700;
+      font-style: normal;
+    }
+
+    :root {
+      --bg-deep: #d9dde0;
+      --bg-main: #eef3f5;
+      --bg-elevated: #fbfbf7;
+      --bg-code: #f5f2ec;
+      --border: #d8e0e4;
+      --text: #071018;
+      --muted: #3f4b55;
+      --green: #b7dd62;
+      --red: #f08d8d;
+      --orange: #f0b96a;
+      --yellow: #dce94f;
+      --blue: #b8d8ec;
+      --cyan: #bfe2e7;
+      --purple: #c9b9ee;
+      --pink: #f0c6e0;
+      --radius-lg: 18px;
+      --radius: 10px;
+    }
+
+    * { box-sizing: border-box; }
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: rgba(93, 117, 128, 0.48) rgba(238, 243, 245, 0.72);
+    }
+    *::-webkit-scrollbar {
+      width: 10px;
+      height: 10px;
+    }
+    *::-webkit-scrollbar-track {
+      background: rgba(238, 243, 245, 0.72);
+      border-radius: 999px;
+    }
+    *::-webkit-scrollbar-thumb {
+      background:
+        linear-gradient(180deg, rgba(184, 216, 236, 0.95), rgba(201, 185, 238, 0.9));
+      border: 2px solid rgba(238, 243, 245, 0.84);
+      border-radius: 999px;
+    }
+    *::-webkit-scrollbar-thumb:hover {
+      background:
+        linear-gradient(180deg, rgba(183, 221, 98, 0.92), rgba(184, 216, 236, 0.95));
+    }
+    *::-webkit-scrollbar-corner {
+      background: transparent;
+    }
+    html, body { margin: 0; min-height: 100%; }
+    body {
+      font-family: 'Sarasa Fixed SC', ui-monospace, monospace;
+      font-size: 14px;
+      line-height: 1.5;
+      color: var(--text);
+      background:
+        radial-gradient(circle at 18% 8%, rgba(220, 233, 79, 0.28), transparent 24rem),
+        radial-gradient(circle at 80% 12%, rgba(184, 216, 236, 0.5), transparent 28rem),
+        var(--bg-deep);
+    }
+
+    .layout { min-height: 100vh; }
+
+    main {
+      padding: 1.25rem 1.5rem 4rem;
+      min-width: 0;
+    }
+
+    .main-inner { max-width: 1360px; margin: 0 auto; }
+
+    /* Keep the center diagram at content width while letting side G-level bars fill viewport edges. */
+    .diagram-wrap {
+      --diagram-center-width: min(1360px, calc(100vw - 3rem));
+      width: 100vw;
+      max-width: none;
+      position: relative;
+      left: 50%;
+      transform: translateX(-50%);
+      box-sizing: border-box;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) var(--diagram-center-width) minmax(0, 1fr);
+      align-items: stretch;
+    }
+    .gen-bar-segment {
+      width: 100%;
+      min-width: 0;
+    }
+    .diagram-wrap > .gen-bar-segment:first-child { grid-column: 1; }
+    .diagram-wrap > .gen-bar-segment:last-child { grid-column: 3; }
+    .diagram-wrap > :not(.gen-bar-segment) { grid-column: 2; }
+
+    .main-inner > section:not(#overview) {
+      background: rgba(199, 208, 214, 0.72);
+      border: 1px solid rgba(154, 170, 181, 0.38);
+      border-radius: var(--radius-lg);
+      padding: 1.1rem;
+      margin-top: 1rem;
+      box-shadow: 0 14px 34px rgba(89, 103, 113, 0.08);
+    }
+
+    .main-inner > section:not(#overview) h2:first-child {
+      margin-top: 0;
+    }
+
+    .file-protocol-warning {
+      border: 1px solid rgba(225, 163, 90, 0.55);
+      background: rgba(255, 243, 208, 0.92);
+      border-radius: var(--radius-lg);
+      padding: 0.75rem 1rem;
+      margin-bottom: 1.25rem;
+      font-size: 12px;
+      color: #93622a;
+    }
+
+    h2 {
+      margin: 2rem 0 0.9rem;
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      scroll-margin-top: 1.25rem;
+    }
+    h2.first { margin-top: 0; }
+
+    /* Hero dashboard */
+    .dash-hero {
+      display: grid;
+      grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+      gap: 0.9rem;
+      margin-bottom: 0;
+    }
+    @media (max-width: 960px) {
+      .dash-hero { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 1.1rem 1.2rem 1.25rem;
+      position: relative;
+      overflow: hidden;
+      box-shadow: 0 18px 45px rgba(80, 92, 103, 0.14);
+    }
+    .card--blue {
+      background:
+        linear-gradient(145deg, rgba(220, 233, 79, 0.62) 0%, rgba(184, 216, 236, 0.72) 38%, #fbfbf7 100%);
+      border-color: rgba(171, 198, 214, 0.85);
+    }
+    .card--pink {
+      background:
+        linear-gradient(145deg, rgba(240, 198, 224, 0.9) 0%, rgba(251, 251, 247, 0.96) 70%);
+      border-color: rgba(222, 181, 207, 0.85);
+    }
+
+    .kcores-tag {
+      font-size: 22px;
+      font-weight: 700;
+      color: #516c7d;
+      letter-spacing: 0.03em;
+      margin: 0 0 0.75rem;
+    }
+    .hero-title {
+      font-size: clamp(2.6rem, 6.8vw, 5.4rem);
+      font-weight: 700;
+      line-height: 1.05;
+      color: #101820;
+      margin: 0 0 0.75rem;
+      word-break: break-word;
+    }
+    .hero-sub {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.45rem 0.75rem;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .hero-sub strong { color: var(--text); font-weight: 400; }
+
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+      margin-top: 0.9rem;
+    }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.3rem 0.55rem;
+      border-radius: 999px;
+      font-size: 11px;
+      border: 1px solid var(--border);
+      color: #63717b;
+      background: rgba(255, 255, 255, 0.58);
+    }
+    .chip strong { color: #356f7b; font-weight: 400; margin-left: 0.25rem; }
+    .chip b { color: var(--text); font-weight: 400; }
+
+    .pct-block {
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-start;
+    }
+    .pct-label {
+      font-size: 22px;
+      font-weight: 700;
+      color: #516c7d;
+      letter-spacing: 0.03em;
+      margin: 0 0 0.75rem;
+    }
+    .pct-value {
+      font-size: clamp(3.2rem, 5.2vw, 5rem);
+      font-weight: 700;
+      color: #4f7f28;
+      min-height: 5.2rem;
+      letter-spacing: 0.04em;
+      line-height: 1.05;
+      margin: 0 0 0.75rem;
+    }
+    .hero-stat-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.75rem;
+      margin-top: 0.2rem;
+      padding-top: 0.75rem;
+      border-top: 1px solid rgba(154, 170, 181, 0.32);
+    }
+    .hero-stat-label {
+      font-size: 14px;
+      font-weight: 700;
+      color: #516c7d;
+      letter-spacing: 0.03em;
+    }
+    .hero-stat-value {
+      font-size: clamp(1.6rem, 3vw, 2.5rem);
+      font-weight: 700;
+      color: #172027;
+      line-height: 1;
+    }
+    .pct-value .cursor-blink::after {
+      content: '▍';
+      animation: blink 1s step-end infinite;
+      color: var(--cyan);
+      margin-left: 2px;
+    }
+    @keyframes blink { 50% { opacity: 0; } }
+
+    .callout { border-radius: var(--radius-lg); border: 1px solid var(--border); background: var(--bg-elevated); padding: 0.9rem 1rem; }
+    .callout.danger { border-color: rgba(232, 104, 114, 0.55); background: rgba(255, 229, 229, 0.95); }
+    .callout h3 { margin: 0 0 0.5rem; font-size: 12px; font-weight: 700; color: var(--red); }
+
+    .section-intro { font-size: 12px; color: var(--muted); margin: -0.3rem 0 0.85rem; }
+
+    .metric-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+      gap: 0.5rem;
+    }
+    .metric-tile {
+      position: relative;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 0.55rem 0.6rem 0.6rem;
+      min-height: 3.2rem;
+      overflow: hidden;
+      box-shadow: 0 10px 22px rgba(81, 96, 109, 0.08);
+    }
+    .metric-tile .k { color: var(--muted); font-size: 11px; letter-spacing: 0.02em; margin-bottom: 0.2rem; }
+    .metric-tile .v { color: #172027; font-weight: 700; font-size: 14px; line-height: 1.2; word-break: break-all; }
+    .metric-tile .hint { font-size: 10px; color: var(--muted); margin-top: 0.2rem; }
+    .metric-tile--ok { border-color: rgba(123, 201, 111, 0.45); }
+    .metric-tile--err { border-color: rgba(232, 104, 114, 0.5); }
+    .metric-tile--warn { border-color: rgba(225, 163, 90, 0.5); }
+    .metric-tile .fill {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: rgba(0,0,0,0.2);
+      pointer-events: none;
+    }
+
+    .checklist-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem 1rem;
+      margin: 0.4rem 0 0.85rem;
+    }
+    .summary-line { font-size: 11px; color: var(--muted); }
+    .summary-line b,
+    .summary-badge {
+      display: inline-flex;
+      align-items: center;
+      min-height: 1.35rem;
+      padding: 0.1rem 0.42rem;
+      border-radius: 999px;
+      border: 1px solid rgba(132, 148, 158, 0.42);
+      background: rgba(255, 255, 255, 0.66);
+      color: var(--text);
+      font-weight: 700;
+      line-height: 1.1;
+    }
+    .summary-badge.ok {
+      border-color: rgba(105, 152, 54, 0.45);
+      background: rgba(183, 221, 98, 0.62);
+      color: #345b19;
+    }
+    .summary-badge.err {
+      border-color: rgba(190, 82, 91, 0.45);
+      background: rgba(240, 141, 141, 0.58);
+      color: #8c3038;
+    }
+    .summary-badge.warn {
+      border-color: rgba(132, 148, 158, 0.42);
+      background: rgba(203, 214, 219, 0.72);
+      color: #34414b;
+    }
+    .filter-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+    .filter-chips button {
+      font: inherit;
+      font-size: 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.62);
+      color: var(--muted);
+      padding: 0.3rem 0.65rem;
+      cursor: pointer;
+    }
+    .filter-chips button:hover { color: var(--text); }
+    .filter-chips button[data-filter="all"].active {
+      color: #132027;
+      background: rgba(220, 233, 79, 0.75);
+      border-color: rgba(174, 189, 43, 0.58);
+    }
+    .filter-chips button[data-filter="satisfied"].active {
+      color: #132027;
+      background: rgba(183, 221, 98, 0.78);
+      border-color: rgba(150, 180, 80, 0.6);
+    }
+    .filter-chips button[data-filter="unsatisfied"].active {
+      color: #132027;
+      background: rgba(240, 141, 141, 0.75);
+      border-color: rgba(218, 114, 114, 0.72);
+    }
+    .filter-chips button[data-filter="unknown"].active {
+      color: #132027;
+      background: rgba(203, 214, 219, 0.8);
+      border-color: rgba(154, 170, 181, 0.58);
+    }
+
+    .checklist-tile-wrap {
+      position: relative;
+      width: 5.75rem;
+      height: 1.8rem;
+    }
+    .tile-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.45rem;
+    }
+    .checklist-tile {
+      position: absolute;
+      inset: 0;
+      border-radius: 6px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      cursor: pointer;
+      text-align: left;
+      font: inherit;
+      padding: 0;
+    }
+    .checklist-tile.sat-true { background: rgba(183, 221, 98, 0.78); border-color: rgba(150, 180, 80, 0.6); }
+    .checklist-tile.sat-false { background: rgba(240, 141, 141, 0.75); border-color: rgba(218, 114, 114, 0.72); }
+    .checklist-tile.sat-unknown { background: rgba(203, 214, 219, 0.8); }
+    .checklist-tile .conf-fill { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(255,255,255,0.46); pointer-events: none; }
+    .checklist-tile .tile-top {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.25rem;
+      height: 100%;
+      padding: 0 0.35rem;
+    }
+    .checklist-tile .id { font-size: 9.5px; line-height: 1.2; font-weight: 700; color: #121a21; text-shadow: 0 1px 0 rgba(255,255,255,0.35); }
+    .checklist-tile .cval { font-size: 8.5px; color: rgba(20, 28, 34, 0.68); }
+    .checklist-tile-wrap.tile--hidden { display: none; }
+
+    .phase-pill {
+      display: inline-flex; align-items: center; padding: 0.35rem 0.6rem; border-radius: 999px;
+      font-size: 11px; border: 1px solid var(--border); color: var(--muted); margin: 0 0.4rem 0.4rem 0;
+      background: rgba(255, 255, 255, 0.62);
+    }
+    .phase-pill.ok { border-color: rgba(105, 152, 54, 0.55); color: #4f7f28; }
+    .phase-pill.err { border-color: rgba(190, 82, 91, 0.55); color: #b94c56; }
+    .phase-pill.warn { border-color: rgba(156, 111, 41, 0.55); color: #906424; }
+
+    details.raw-pre { margin: 0.4rem 0; border-radius: var(--radius); border: 1px solid var(--border); background: var(--bg-code); }
+    details.raw-pre > summary { padding: 0.5rem 0.75rem; cursor: pointer; font-size: 11px; color: var(--muted); }
+    details.raw-pre pre { margin: 0; padding: 0.65rem 0.75rem; font-size: 10px; overflow: auto; color: var(--muted); white-space: pre-wrap; word-break: break-word; }
+
+    .foot-note {
+      margin-top: 2.5rem;
+      font-size: 11px;
+      color: var(--muted);
+      border-top: 1px solid var(--border);
+      padding-top: 0.9rem;
+    }
+
+    .detail-backdrop { display: none; position: fixed; inset: 0; background: rgba(50,60,68,0.28); z-index: 80; backdrop-filter: blur(2px); }
+    .detail-backdrop.is-open { display: block; }
+    .detail-sheet {
+      position: fixed;
+      z-index: 90;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      max-height: 46vh;
+      background: var(--bg-elevated);
+      border-top: 1px solid var(--border);
+      box-shadow: 0 -12px 34px rgba(80, 92, 103, 0.2);
+      display: flex;
+      flex-direction: column;
+      transform: translateY(100%);
+      transition: transform 0.22s ease;
+    }
+    .detail-sheet.is-open { transform: translateY(0); }
+    .detail-h {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0.65rem 0.9rem;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px; font-weight: 700; color: var(--cyan);
+    }
+    .detail-h button { font: inherit; border: 1px solid var(--border); background: var(--bg-main); color: var(--text); border-radius: 6px; padding: 0.2rem 0.55rem; cursor: pointer; }
+    .detail-b { padding: 0.65rem 0.9rem 0.9rem; overflow: auto; flex: 1; }
+    .ev-block { margin-bottom: 0.75rem; }
+    .ev-block .path { font-size: 10px; color: var(--blue); margin-bottom: 0.2rem; word-break: break-all; }
+    .ev-block p { font-size: 12px; color: var(--text); margin: 0; white-space: pre-wrap; }
+
+    #app-loading { padding: 2.5rem 1.5rem; color: var(--muted); }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div id="app-loading">正在加载 report.json…</div>
+  <div id="app-root" class="layout hidden">
+    <main id="main" class="main-inner"></main>
+  </div>
+
+  <div id="detail-backdrop" class="detail-backdrop" aria-hidden="true"></div>
+  <div id="detail-sheet" class="detail-sheet" role="dialog" aria-label="需求项详情" aria-hidden="true">
+    <div class="detail-h">
+      <span id="detail-title">—</span>
+      <button type="button" id="detail-close" aria-label="关闭">关闭</button>
+    </div>
+    <div class="detail-b" id="detail-body"></div>
+  </div>
+
+  <script>
+(function () {
+  'use strict';
+
+  function escapeHtml(s) {
+    if (s == null) return '';
+    return String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function formatNumber(n) {
+    if (n === null || n === undefined) return '—';
+    if (typeof n === 'number' && Number.isFinite(n)) {
+      if (Math.abs(n) >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+      if (Math.abs(n) >= 1e3) return (n / 1e3).toFixed(2) + 'K';
+      if (String(n).length > 10) return n.toLocaleString();
+      return String(n);
+    }
+    return String(n);
+  }
+
+  function formatMs(ms) {
+    if (ms === null || ms === undefined || (typeof ms === 'number' && !Number.isFinite(ms))) return '—';
+    if (typeof ms === 'number') {
+      if (ms >= 1000) return (ms / 1000).toFixed(2) + ' 秒';
+      return Math.round(ms) + ' 毫秒';
+    }
+    return String(ms);
+  }
+
+  function runNameFromPath() {
+    const p = window.location.pathname.replace(/\\/g, '/');
+    const parts = p.split('/').filter(Boolean);
+    const idx = parts.indexOf('.kimi-benchmark');
+    if (idx > 0) return parts[idx - 1] || 'sandbox';
+    if (parts.length >= 2) return parts[parts.length - 2];
+    return 'sandbox';
+  }
+
+  function heuristicModelFromRunName(runName) {
+    const m = String(runName).match(/deepseek[^-+/]+|gpt-[^-+/]+|kimi-[^-+/]+|claude-[^-+/]+/i);
+    return m ? m[0] : '';
+  }
+
+  function loadJson(u) {
+    return fetch(u, { cache: 'no-store' }).then(function (r) {
+      if (!r.ok) return Promise.reject(new Error(u + ': HTTP ' + r.status));
+      return r.json();
+    });
+  }
+
+  function flattenChecklistItems(checklist) {
+    const out = [];
+    const root = checklist && checklist.per_file;
+    if (!Array.isArray(root)) return out;
+    for (const pf of root) {
+      if (!pf || typeof pf !== 'object') continue;
+      const fpath = pf.path || '';
+      const h = pf.harness;
+      const items = h && Array.isArray(h.items) ? h.items : [];
+      for (const it of items) {
+        if (!it || typeof it !== 'object') continue;
+        out.push({
+          file: fpath,
+          id: it.id,
+          satisfied: it.satisfied,
+          confidence: typeof it.confidence === 'number' ? it.confidence : null,
+          evidence: it.evidence || '',
+        });
+      }
+    }
+    return out;
+  }
+
+  function checklistReviewedIdSet(checklist) {
+    const s = new window.Set();
+    const flat = flattenChecklistItems(checklist);
+    for (const it of flat) {
+      if (it && it.id) s.add(String(it.id));
+    }
+    return s;
+  }
+
+  /** see aggregate missing_review_ids & checklistReviewedIdSet; missing_review_ids kept in UI strings */
+  function buildAggregateIncompleteTiles(checklist) {
+    const agg = checklist && checklist.aggregate;
+    if (!agg || typeof agg !== 'object') return [];
+    const perId = agg.per_id && typeof agg.per_id === 'object' ? agg.per_id : {};
+    const reviewed = checklistReviewedIdSet(checklist);
+    const out = [];
+    const missing = agg.missing_review_ids;
+    if (Array.isArray(missing)) {
+      for (const cid of missing) {
+        const id = String(cid || '').trim();
+        if (!id) continue;
+        const row = perId[id];
+        var ev = '无驱动评审覆盖该需求 ID（见 aggregate.missing_review_ids）。';
+        if (row && Array.isArray(row.evidence) && row.evidence.length) ev = row.evidence.join('\n\n');
+        out.push({ file: '', id: id, satisfied: false, confidence: null, evidence: ev, gap: true });
+      }
+    }
+    for (const id of Object.keys(perId)) {
+      const row = perId[id];
+      if (!row || row.satisfied !== false) continue;
+      if (reviewed.has(id)) continue;
+      var ev2 = Array.isArray(row.evidence) && row.evidence.length
+        ? row.evidence.join('\n\n')
+        : '汇总中标记为未满足，但未出现在逐文件 harness 条目中。';
+      out.push({ file: '', id: id, satisfied: false, confidence: null, evidence: ev2, gap: true });
+    }
+    out.sort(function (a, b) { return String(a.id).localeCompare(String(b.id)); });
+    const seen = new window.Set();
+    const dedup = [];
+    for (const t of out) {
+      if (seen.has(t.id)) continue;
+      seen.add(t.id);
+      dedup.push(t);
+    }
+    return dedup;
+  }
+
+  function groupChecklistById(flat) {
+    const m = new window.Map();
+    for (const it of flat) {
+      const id = String((it && it.id) != null ? it.id : '?').trim() || '?';
+      if (!m.has(id)) m.set(id, { id: id, files: new Set(), evidences: [], maxConf: -1, hasFalse: false, hasTrue: false });
+      const g = m.get(id);
+      if (it.file) g.files.add(it.file);
+      if (it.evidence) g.evidences.push({ file: it.file || '', text: it.evidence });
+      if (it.confidence != null && it.confidence >= 0 && it.confidence <= 1) g.maxConf = Math.max(g.maxConf, it.confidence);
+      if (it.satisfied === true) g.hasTrue = true;
+      if (it.satisfied === false) g.hasFalse = true;
+    }
+    const out = [];
+    m.forEach(function (g) {
+      if (g.hasFalse) g.satisfied = false; else if (g.hasTrue) g.satisfied = true; else g.satisfied = null;
+      g.confidence = g.maxConf >= 0 ? g.maxConf : null;
+      g.fromGap = false;
+      out.push(g);
+    });
+    out.sort(function (a, b) { return a.id.localeCompare(b.id, undefined, { numeric: true }); });
+    return out;
+  }
+
+  function mergeGaps(grouped, gapItems) {
+    const map = new window.Map();
+    grouped.forEach(function (g) { map.set(g.id, g); });
+    for (const gap of gapItems) {
+      const id = String(gap.id);
+      if (!id || map.has(id)) continue;
+      map.set(id, {
+        id: id, satisfied: false, confidence: gap.confidence, files: new Set(),
+        evidences: [{ file: '', text: gap.evidence || '' }],
+        maxConf: -1, hasFalse: true, hasTrue: false, fromGap: true
+      });
+    }
+    return Array.from(map.values()).sort(function (a, b) {
+      return a.id.localeCompare(b.id, undefined, { numeric: true });
+    });
+  }
+
+  function metTileSimpler(label, value, hint, tone) {
+    const cls = 'metric-tile' + (tone === 'ok' ? ' metric-tile--ok' : tone === 'err' ? ' metric-tile--err' : tone === 'warn' ? ' metric-tile--warn' : '');
+    return '<div class="' + cls + '"><div class="k">' + escapeHtml(label) + '</div><div class="v">' + formatNumber(value) + '</div>' + (hint ? '<div class="hint">' + escapeHtml(hint) + '</div>' : '') + '</div>';
+  }
+
+  function statusTone(st) {
+    const s = String(st || '').toLowerCase();
+    if (s === 'ok' || s === 'passed' || s === 'success' || s === 'pass' || s === 'true' || s === 'skipped') return 'ok';
+    if (s === 'error' || s === 'failed' || s === 'fail' || s === 'false' || s === 'no') return 'err';
+    return 'warn';
+  }
+
+  function summaryBadge(value, tone) {
+    const cls = tone ? ' ' + tone : '';
+    return '<b class="summary-badge' + cls + '">' + escapeHtml(String(value)) + '</b>';
+  }
+
+  function positiveOrErrTone(value) {
+    return statusTone(value) === 'ok' ? 'ok' : 'err';
+  }
+
+  function renderChecklistGrid(items) {
+    if (!items || !items.length) return '<p class="section-intro">暂无需求项。</p>';
+    var sats = 0, unsat = 0, unk = 0, csum = 0, ccount = 0;
+    for (var j = 0; j < items.length; j++) {
+      const it = items[j];
+      if (it.satisfied === true) sats++; else if (it.satisfied === false) unsat++; else unk++;
+      if (it.confidence != null) { csum += it.confidence; ccount++; }
+    }
+    const avgC = ccount ? csum / ccount : 0;
+    const summary =
+      '共 ' + summaryBadge(items.length, 'warn') + ' 项 — 已满足 ' + summaryBadge(sats, 'ok') +
+      ' / 未满足 ' + summaryBadge(unsat, 'err') + ' / 未知 ' + summaryBadge(unk, 'warn') +
+      ' — 平均置信度 ' + summaryBadge(ccount ? (Math.round(avgC * 100) + '%') : '—', 'warn');
+
+    var h = '<div class="checklist-bar">'
+      + '<p class="summary-line">' + summary + '</p>'
+      + '<div class="filter-chips" data-filter-wrap>'
+      + '<button type="button" class="active" data-filter="all">全部</button>'
+      + '<button type="button" data-filter="satisfied">已满足</button>'
+      + '<button type="button" data-filter="unsatisfied">未满足</button>'
+      + '<button type="button" data-filter="unknown">未知</button></div></div><div class="tile-grid" id="checklist-grid">';
+
+    for (var i = 0; i < items.length; i++) {
+      const it = items[i];
+      var satClass = 'sat-unknown';
+      if (it.satisfied === true) satClass = 'sat-true';
+      else if (it.satisfied === false) satClass = 'sat-false';
+      const confStr = it.confidence != null && it.confidence >= 0 && it.confidence <= 1 ? (Math.round(it.confidence * 100) + '%') : '—';
+      const hPct = (it.confidence != null && it.confidence >= 0 && it.confidence <= 1) ? (it.confidence * 100) : 0;
+      const dataPayload = {
+        id: it.id, satisfied: it.satisfied, confidence: it.confidence, evidences: (it.evidences || []),
+        fromGap: !!it.fromGap, fileList: (it.fileList && it.fileList.length ? it.fileList : (it.files ? Array.from(it.files) : []))
+      };
+      const jsonAttr = escapeHtml(JSON.stringify(dataPayload).replace(/'/g, '&#39;'));
+      h += '<div class="checklist-tile-wrap" data-ck-item>';
+      h += '<button type="button" class="checklist-tile ' + satClass + '" data-checklist data-state="' + satClass + '" ' +
+        'data-ck="' + jsonAttr + '">' +
+        '<div class="conf-fill" style="width:' + hPct + '%"></div>' +
+        '<span class="tile-top"><span class="id">' + escapeHtml(String(it.id)) + '</span> <span class="cval">' + confStr + '</span></span>' +
+        '</button></div>';
+    }
+    h += '</div>';
+    return h;
+  }
+
+  function openDetail(ck) {
+    const b = document.getElementById('detail-backdrop');
+    const s = document.getElementById('detail-sheet');
+    const title = document.getElementById('detail-title');
+    const body = document.getElementById('detail-body');
+    if (!b || !s || !title || !body) return;
+    const evs = Array.isArray(ck.evidences) ? ck.evidences : [];
+    title.textContent = String(ck.id) + (ck.satisfied === true ? ' · 已满足' : ck.satisfied === false ? ' · 未满足' : ' · 未知') +
+      (ck.confidence != null ? ' · ' + (Math.round(ck.confidence * 100) + '%') : '');
+    var h = '';
+    if (ck.fromGap) h += '<p class="summary-line" style="color:var(--orange)">[汇总缺口或缺少逐文件评审]</p>';
+    if (Array.isArray(ck.fileList) && ck.fileList.length) h += '<p class="summary-line">来源文件：' + escapeHtml(ck.fileList.join('， ')) + '</p>';
+    for (var e = 0; e < evs.length; e++) {
+      const ex = evs[e];
+      h += '<div class="ev-block">';
+      if (ex.file) h += '<div class="path">' + escapeHtml(ex.file) + '</div>';
+      h += '<p>' + escapeHtml(ex.text || '（无正文）') + '</p></div>';
+    }
+    if (!evs.length) h += '<p class="section-intro">无证据说明。</p>';
+    body.innerHTML = h;
+    b.classList.add('is-open');
+    s.classList.add('is-open');
+    s.setAttribute('aria-hidden', 'false');
+  }
+
+  function closeDetail() {
+    const b = document.getElementById('detail-backdrop');
+    const s = document.getElementById('detail-sheet');
+    if (b) b.classList.remove('is-open');
+    if (s) { s.classList.remove('is-open'); s.setAttribute('aria-hidden', 'true'); }
+  }
+
+  function setupMainClickOnce() {
+    if (window.__kcoresReportClickBound) return;
+    window.__kcoresReportClickBound = true;
+    const mainEl = document.getElementById('main');
+    if (!mainEl) return;
+    mainEl.addEventListener('click', function (e) {
+      const filterBtn = e.target.closest('button[data-filter]');
+      if (filterBtn && filterBtn.closest('[data-filter-wrap]')) {
+        e.preventDefault();
+        const wrap = filterBtn.closest('[data-filter-wrap]');
+        const f = filterBtn.getAttribute('data-filter') || 'all';
+        if (wrap) {
+          wrap.querySelectorAll('button[data-filter]').forEach(function (b) { b.classList.toggle('active', b === filterBtn); });
+        }
+        const grid = document.getElementById('checklist-grid');
+        if (!grid) return;
+        grid.querySelectorAll('button.checklist-tile').forEach(function (tile) {
+          var p;
+          try { p = JSON.parse(tile.getAttribute('data-ck') || '{}'); } catch (err) { return; }
+          const sat = p.satisfied;
+          var show = true;
+          if (f === 'satisfied') show = sat === true;
+          else if (f === 'unsatisfied') show = sat === false;
+          else if (f === 'unknown') show = sat !== true && sat !== false;
+          const wrap0 = tile.closest('.checklist-tile-wrap');
+          if (wrap0) wrap0.classList.toggle('tile--hidden', !show);
+        });
+        return;
+      }
+      const t = e.target.closest('button.checklist-tile');
+      if (!t || !t.getAttribute('data-ck')) return;
+      e.preventDefault();
+      try { openDetail(JSON.parse(t.getAttribute('data-ck') || '{}')); } catch (err) {}
+    });
+  }
+
+  function setupDetailCloseOnce() {
+    if (window.__kcoresReportCloseBound) return;
+    window.__kcoresReportCloseBound = true;
+    const btn = document.getElementById('detail-close');
+    if (btn) btn.addEventListener('click', closeDetail);
+    const b = document.getElementById('detail-backdrop');
+    if (b) b.addEventListener('click', closeDetail);
+  }
+
+  function typewriter(el, text) {
+    el.textContent = '';
+    el.classList.add('cursor-blink');
+    var i = 0;
+    var step = function () {
+      if (i <= text.length) { el.textContent = text.slice(0, i); i += 1; window.setTimeout(step, 7); } else { el.classList.remove('cursor-blink'); }
+    };
+    step();
+  }
+
+  function renderApiSection(api) {
+    if (!api || typeof api !== 'object') return '<p class="section-intro">无数据。</p>';
+    const keys = [
+      { k: 'subject_llm_steps_recorded', l: '记录步数' },
+      { k: 'subject_total_tokens', l: '总 Token' },
+      { k: 'subject_input_tokens_total', l: '输入 Token' },
+      { k: 'subject_output_tokens_total', l: '输出 Token' },
+      { k: 'cache_read_of_input_ratio', l: '缓存 / 输入' },
+      { k: 'tokens_per_wall_second', l: 'Token/墙钟秒' },
+      { k: 'tokens_per_recorded_step', l: 'Token/步' },
+      { k: 'step_latency_ms_avg', l: '平均延迟' },
+      { k: 'step_latency_ms_p50', l: 'P50 延迟' },
+      { k: 'step_latency_ms_min', l: '最小延迟' },
+      { k: 'step_latency_ms_max', l: '最大延迟' },
+    ];
+    var h = '<div class="metric-grid">';
+    for (var u = 0; u < keys.length; u++) {
+      const row = keys[u], v = api[row.k];
+      var val = v;
+      if (row.k === 'cache_read_of_input_ratio' && typeof v === 'number' && isFinite(v)) val = (Math.round(v * 1000) / 10) + '%';
+      const hint = row.k.indexOf('step_latency') === 0 ? '毫秒' : null;
+      h += metTileSimpler(row.l, val, hint, null);
+    }
+    h += '</div>';
+    return h;
+  }
+
+  function renderDiffSection(diff) {
+    if (!diff || typeof diff !== 'object') return '<p class="section-intro">无 diff 摘要。</p>';
+    const rows = [
+      ['status', '状态', diff.status],
+      ['worktree_clean', '工作区干净', diff.worktree_clean],
+      ['lines_added', '相对 HEAD 增加行（已跟踪）', diff.lines_added_tracked_diff],
+      ['lines_removed', '相对 HEAD 删除行（已跟踪）', diff.lines_removed_tracked_diff],
+      ['modified', '已修改/已暂存（已跟踪）', diff.modified_or_staged_tracked],
+      ['untracked', '未跟踪路径数', diff.untracked_paths],
+    ];
+    if (typeof diff.lines_added_all === 'number') {
+      rows.push(['lines_added_all', '全部改动 +行（含未跟踪估值）', diff.lines_added_all]);
+      rows.push(['lines_removed_all', '全部改动 -行', diff.lines_removed_all]);
+    }
+    var h = '<div class="metric-grid">';
+    for (var i = 0; i < rows.length; i++) h += metTileSimpler(rows[i][1], rows[i][2], null, null);
+    h += '</div>';
+    const pfAll = Array.isArray(diff.per_file_all) && diff.per_file_all.length ? diff.per_file_all : null;
+    const pfFallback = Array.isArray(diff.per_file) && diff.per_file.length ? diff.per_file : null;
+    const pf = pfAll || pfFallback;
+    const usedAll = Boolean(pfAll);
+    if (Array.isArray(pf) && pf.length) {
+      h += '<h2>' + (usedAll ? '按文件（全部改动）' : '按文件（未提交 vs HEAD）') + '</h2><div class="metric-grid" style="margin-top:0.4rem">';
+      for (var j = 0; j < Math.min(pf.length, 60); j++) {
+        const e = pf[j];
+        if (!e) continue;
+        var hint = '+' + e.added + ' / -' + e.removed;
+        if (e.change_type) hint += ' · ' + e.change_type;
+        if (e.skipped_reason) hint += ' · ' + e.skipped_reason;
+        h += metTileSimpler(e.path, hint, null, null);
+      }
+      h += '</div>';
+      if (pf.length > 60) {
+        h += '<p class="section-intro">… 另有 ' + (pf.length - 60) + ' 个文件条目；完整路径见 report.json 的 diff_summary.changed_paths_all。</p>';
+      }
+    }
+    return h;
+  }
+
+  function renderValidationSection(block) {
+    if (!block || typeof block !== 'object') return '<p class="section-intro">无数据。</p>';
+    const st = block.status, ec = block.exit_code, dm = block.duration_ms, okb = block.harness && block.harness.ok;
+    var h = '<p class="summary-line" style="margin:0.4rem 0 0.5rem">状态 ' + summaryBadge(st, positiveOrErrTone(st)) +
+      ' · 退出码 ' + summaryBadge(formatNumber(ec), ec === 0 ? 'ok' : 'err') +
+      ' · 耗时 ' + summaryBadge(formatMs(dm), 'warn') +
+      (okb != null ? ' · harness 通过: ' + summaryBadge(okb, okb ? 'ok' : 'err') : '') + '</p>';
+    h += '<div class="metric-grid">';
+    const harn = block.harness;
+    if (harn && harn.steps && typeof harn.steps === 'object') {
+      for (const k of Object.keys(harn.steps)) {
+        const step = harn.steps[k];
+        if (!step) continue;
+        const ok = step.exit_code === 0;
+        h += metTileSimpler(k, step.exit_code, (step.parsed_lines != null) ? '解析行数: ' + step.parsed_lines : '退出码', ok ? 'ok' : 'err');
+      }
+    }
+    h += '</div>';
+    const tailLabels = { stdout_tail: '标准输出尾部', stderr_tail: '标准错误尾部' };
+    for (const t of ['stdout_tail', 'stderr_tail']) {
+      if (block[t]) h += '<details class="raw-pre"><summary>' + (tailLabels[t] || t) + '</summary><pre>' + escapeHtml(String(block[t])) + '</pre></details>';
+    }
+    if (harn) h += '<details class="raw-pre"><summary>harness（JSON）</summary><pre>' + escapeHtml(JSON.stringify(harn, null, 2)) + '</pre></details>';
+    return h;
+  }
+
+  function renderPerformanceSection(block) {
+    if (!block || typeof block !== 'object') return '<p class="section-intro">无数据。</p>';
+    const h0 = block.harness;
+    var h = '<p class="summary-line" style="margin:0.4rem 0 0.5rem">状态 ' +
+      summaryBadge(block.status, positiveOrErrTone(block.status)) +
+      ' · 退出码 ' + summaryBadge(formatNumber(block.exit_code), block.exit_code === 0 ? 'ok' : 'err') +
+      ' · 本阶段墙钟耗时 ' + summaryBadge(formatMs(block.duration_ms), 'warn') + '</p><div class="metric-grid">';
+    if (h0) {
+      if (h0.wall_ms_mean != null) h += metTileSimpler('墙钟均值', h0.wall_ms_mean, '毫秒', h0.ok ? 'ok' : 'err');
+      if (h0.wall_ms_p50 != null) h += metTileSimpler('墙钟 P50', h0.wall_ms_p50, '毫秒', null);
+      if (h0.wall_ms_min != null) h += metTileSimpler('墙钟最小', h0.wall_ms_min, '毫秒', null);
+      if (h0.wall_ms_max != null) h += metTileSimpler('墙钟最大', h0.wall_ms_max, '毫秒', null);
+      if (h0.threshold_ok != null) h += metTileSimpler('是否满足阈值', h0.threshold_ok, null, h0.threshold_ok ? 'ok' : 'err');
+    }
+    h += '</div>';
+    if (h0 && h0.runs) h += '<details class="raw-pre" style="margin-top:0.4rem"><summary>各次运行（JSON）</summary><pre>' + escapeHtml(JSON.stringify(h0.runs, null, 2)) + '</pre></details>';
+    for (const t of ['stdout_tail', 'stderr_tail']) {
+      if (block[t]) h += '<details class="raw-pre"><summary>' + (t === 'stdout_tail' ? '标准输出尾部' : '标准错误尾部') + '</summary><pre>' + escapeHtml(String(block[t])) + '</pre></details>';
+    }
+    return h;
+  }
+
+  function renderAntiCheatSection(block) {
+    if (!block || typeof block !== 'object') return '<p class="section-intro">无数据。</p>';
+    const h0 = block.harness;
+    var h = '<p class="summary-line" style="margin:0.4rem 0.5rem">状态 ' +
+      summaryBadge(block.status, positiveOrErrTone(block.status)) +
+      ' · 退出码 ' + summaryBadge(formatNumber(block.exit_code), block.exit_code === 0 ? 'ok' : 'err') + '</p><div class="metric-grid">';
+    if (h0) {
+      h += metTileSimpler('harness 通过', h0.ok, null, h0.ok ? 'ok' : 'err');
+      if (h0.warnings) h += metTileSimpler('警告条数', Array.isArray(h0.warnings) ? h0.warnings.length : '—', null, null);
+      if (h0.checks) {
+        for (const ck of Object.keys(h0.checks)) h += metTileSimpler(ck, h0.checks[ck], null, statusTone(h0.checks[ck]) === 'ok' ? 'ok' : 'warn');
+      }
+    }
+    h += '</div>';
+    for (const t of ['stdout_tail', 'stderr_tail']) {
+      if (block[t]) h += '<details class="raw-pre"><summary>' + (t === 'stdout_tail' ? '标准输出尾部' : '标准错误尾部') + '</summary><pre>' + escapeHtml(String(block[t])) + '</pre></details>';
+    }
+    if (h0) h += '<details class="raw-pre"><summary>harness（JSON）</summary><pre>' + escapeHtml(JSON.stringify(h0, null, 2)) + '</pre></details>';
+    return h;
+  }
+
+  function renderMetricsRaw(metrics) {
+    const flat = [];
+    if (metrics && typeof metrics === 'object') {
+      for (const [k, v] of Object.entries(metrics)) {
+        if (v != null && typeof v === 'object') continue;
+        flat.push([k, v]);
+      }
+    }
+    if (!flat.length) return '<p class="section-intro">无标量指标（或均为嵌套结构）。</p>';
+    var h = '<div class="metric-grid">';
+    for (const [k, v] of flat) h += metTileSimpler(k, v, null, null);
+    h += '</div>';
+    return h;
+  }
+
+  function buildPage(report, state, runName) {
+    const runLabel = runName || 'sandbox';
+    var model = (state && state.model_slug) || heuristicModelFromRunName(runLabel) || '未知（缺少 state.json）';
+    const tpl = (state && state.template_name) || '—';
+    const effort = (state && state.reasoning_effort) || '—';
+    const maxSteps = (state && state.max_subject_steps) != null ? state.max_subject_steps : '—';
+    const requirementsPath = (state && state.requirements_path) || '—';
+    const phase = (state && state.phase) || '—';
+    const checklist = report.checklist_driver_review || {};
+    const driverModel = checklist.driver_model || '—';
+    const vbundle = String(report.validate_bundle || '—');
+    const vShort = vbundle.length > 70 ? '…' + vbundle.slice(-64) : vbundle;
+    const reqShort =
+      String(requirementsPath).length > 64 ? '…' + String(requirementsPath).slice(-56) : String(requirementsPath);
+    const pctRaw = report.checklist_completion_percent;
+    var pctStr = '—';
+    if (typeof pctRaw === 'number' && Number.isFinite(pctRaw)) pctStr = pctRaw.toFixed(2) + '%';
+    const iterationRounds =
+      (report.api_efficiency && report.api_efficiency.subject_llm_steps_recorded) ??
+      (report.metrics && report.metrics.subject_llm_steps_recorded) ??
+      '—';
+    const flat = flattenChecklistItems(checklist);
+    const grouped = groupChecklistById(flat);
+    const gaps = buildAggregateIncompleteTiles(checklist);
+    const finalItems = mergeGaps(grouped, gaps);
+    for (const g of finalItems) g.fileList = g.files ? Array.from(g.files) : [];
+
+    document.title = 'KCORES 基准测试 — ' + model;
+
+    var h = '';
+    if (location.protocol === 'file:') {
+      h += '<div class="file-protocol-warning">当前为 <b>file://</b> 打开，部分浏览器会拦截 <code>fetch</code> 对 <code>report.json</code> 的加载。' +
+        '请在此目录下启动本地静态服务，例如 <code>python -m http.server 8765</code>，再访问 <code>http://127.0.0.1:8765/report.html</code>。</div>';
+    }
+
+    h += '<section id="overview" class="dash-hero">'
+      + '<div class="card card--blue"><p class="kcores-tag">KCORES 大模型工程能力测试</p><h1 class="hero-title">' + escapeHtml(model) + '</h1>'
+      + '<div class="hero-sub">模板 <strong>' + escapeHtml(tpl) + '</strong> · 推理强度 <strong>' + escapeHtml(String(effort)) + '</strong> ' +
+      '· 被测步数上限 <strong>' + formatNumber(maxSteps) + '</strong> · <strong>驱动已配置</strong> ' + formatNumber(report.driver_configured) + '</div>'
+      + '<div class="chips">'
+      + '<span class="chip">Checklist 驱动 <b>' + escapeHtml(String(driverModel)) + '</b></span>'
+      + '<span class="chip">验证包 <strong style="word-break:break-all; font-size:10px">' + escapeHtml(vShort) + '</strong></span>'
+      + '<span class="chip">阶段 <b>' + escapeHtml(String(phase)) + '</b></span>'
+      + '<span class="chip">需求文档 <strong style="word-break:break-all; font-size:10px">' + escapeHtml(reqShort) + '</strong></span></div></div>'
+      + '<div class="card card--pink pct-block">'
+      + '<span class="pct-label">需求完成度</span>'
+      + '<div class="pct-value" id="pct-typewriter" aria-live="polite">—</div>'
+      + '<div class="hero-stat-row"><span class="hero-stat-label">迭代轮次</span>'
+      + '<span class="hero-stat-value">' + escapeHtml(formatNumber(iterationRounds)) + '</span></div></div></section>';
+    h += '<section class="checklist-sec" id="checklist"><h2 class="first" style="margin-top:0">需求清单</h2>'
+      + '<p class="section-intro">按需求 ID 聚合。背景色表示是否满足，填充高度为驱动置信度。点击方块查看依据。</p>';
+    h += renderChecklistGrid(finalItems) + '</section>';
+    h += '<section id="api">'
+      + '<h2>API 效率（被测 LLM）</h2>' + renderApiSection(report.api_efficiency) + '</section>';
+    h += '<section id="diff"><h2>代码差异</h2>' + renderDiffSection(report.diff_summary) + '</section>';
+    h += '<section id="validation"><h2>验证（黑盒）</h2>' + renderValidationSection(report.blackbox) + '</section>';
+    h += '<section id="performance"><h2>性能</h2>' + renderPerformanceSection(report.performance) + '</section>';
+    h += '<section id="anti_cheat"><h2>反作弊</h2>' + renderAntiCheatSection(report.anti_cheat) + '</section>';
+    h += '<section id="raw">'
+      + '<h2>原始数据</h2>'
+      + '<h2 style="margin:0.75rem 0 0.4rem; font-size:13px; color:var(--text)">指标（标量）</h2>'
+      + renderMetricsRaw(report.metrics) + '<h2 style="margin:1.25rem 0 0.4rem">完整 JSON</h2>';
+    h += '<details class="raw-pre" open><summary>report.json</summary><pre id="full-json-report"></pre></details>';
+    h += '<details class="raw-pre"><summary>state.json</summary><pre id="full-json-state">（未加载或不存在）</pre></details></section>';
+    h += '<p class="foot-note">KCORES 报告视图 · 从同目录加载 <code>report.json</code> 与可选的 <code>state.json</code>。</p>';
+
+    return { html: h, pct: pctStr, stateJson: state, reportJson: report, finalChecklist: finalItems };
+  }
+
+  function main() {
+    var runName = runNameFromPath();
+    var report, state;
+    loadJson('report.json').then(function (r) {
+      report = r;
+      return loadJson('state.json').catch(function () { return null; });
+    }).then(function (s) {
+      state = s;
+      if (!report) return;
+      const b = buildPage(report, state, runName);
+      const main0 = document.getElementById('main');
+      main0.innerHTML = b.html;
+      const fj = document.getElementById('full-json-report');
+      if (fj) fj.textContent = JSON.stringify(report, null, 2);
+      const sjs = document.getElementById('full-json-state');
+      if (sjs) sjs.textContent = state != null ? JSON.stringify(state, null, 2) : '/* 无 state.json（可选） */';
+      const pct = document.getElementById('pct-typewriter');
+      if (pct && b.pct && b.pct !== '—') typewriter(pct, b.pct); else if (pct) pct.textContent = b.pct;
+      document.getElementById('app-loading').classList.add('hidden');
+      document.getElementById('app-root').classList.remove('hidden');
+      setupMainClickOnce();
+      setupDetailCloseOnce();
+    }).catch(function (e) {
+      const err0 = String(e && e.message ? e.message : e);
+      document.getElementById('app-loading').innerHTML =
+        '<div class="callout danger" style="max-width:48rem; margin:1.5rem auto"><h3>无法加载 report.json</h3><pre style="word-break:break-all">' + escapeHtml(err0) + '</pre>'
+        + '<p style="color: var(--orange);">请在同时包含 <code>report.html</code> 与 <code>report.json</code> 的目录下用 HTTP 服务打开（例如在该目录执行 <code>python -m http.server</code> 打开 <code>.kimi-benchmark</code>）。</p></div>';
+    });
+  }
+
+  main();
+})();
+  </script>
+</body>
+</html>

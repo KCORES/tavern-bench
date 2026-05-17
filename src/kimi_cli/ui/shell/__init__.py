@@ -24,6 +24,7 @@ from rich.text import Text
 
 from kimi_cli import logger
 from kimi_cli.background import list_task_views
+from kimi_cli.benchmark.runtime import is_benchmark_debug_env, is_benchmark_mode
 from kimi_cli.llm import model_display_name
 from kimi_cli.notifications import NotificationManager, NotificationWatcher
 from kimi_cli.soul import LLMNotSet, LLMNotSupported, MaxStepsReached, RunCancelled, Soul, run_soul
@@ -351,12 +352,42 @@ class Shell:
         if command is not None:
             # run single command and exit
             logger.info("Running agent with command: {command}", command=command)
+            if is_benchmark_mode():
+                logger.info(
+                    "benchmark: shell single-shot mode (--prompt): the process exits when this "
+                    "user turn completes (agent idle); this is CLI behavior, not the model "
+                    "choosing to end the session. ``kimi benchmark run`` then runs validate + "
+                    "reports in the same process."
+                )
+            if is_benchmark_debug_env():
+                cmd_s = command if isinstance(command, str) else str(command)
+                preview = cmd_s[:240] + ("…" if len(cmd_s) > 240 else "")
+                logger.info(
+                    "benchmark-debug: single-shot prompt preview chars={n} head={p!r}",
+                    n=len(cmd_s),
+                    p=preview,
+                )
             if isinstance(self.soul, KimiSoul):
                 self._start_background_task(self._watch_root_wire_hub())
+            t0 = time.monotonic()
+            outcome = "ok"
+            shell_ok = False
             try:
-                return await self.run_soul_command(command)
+                shell_ok = await self.run_soul_command(command)
+                return shell_ok
+            except BaseException:
+                outcome = "exception"
+                raise
             finally:
                 self._cancel_background_tasks()
+                if is_benchmark_mode():
+                    logger.info(
+                        "benchmark: shell single-shot finished outcome={o} shell_ok={ok} "
+                        "wall_s={ws:.2f}",
+                        o=outcome,
+                        ok=shell_ok if outcome == "ok" else None,
+                        ws=time.monotonic() - t0,
+                    )
 
         # Start auto-update background task if not disabled
         if get_env_bool("KIMI_CLI_NO_AUTO_UPDATE"):
@@ -407,6 +438,22 @@ class Shell:
                 return None
             return render_mcp_prompt(snapshot)
 
+        def _combined_status_block(columns: int):
+            from prompt_toolkit.formatted_text import to_formatted_text
+
+            from kimi_cli.benchmark.status import format_benchmark_status_block
+
+            mcp = _mcp_status_block(columns)
+            bench = format_benchmark_status_block(columns)
+            if mcp is None and bench is None:
+                return None
+            fragments: list[tuple[str, str]] = []
+            if mcp is not None:
+                fragments.extend(to_formatted_text(mcp))
+            if bench is not None:
+                fragments.extend(list(bench))
+            return fragments
+
         def _mcp_status_loading() -> bool:
             if not isinstance(self.soul, KimiSoul):
                 return False
@@ -433,7 +480,7 @@ class Shell:
 
         with CustomPromptSession(
             status_provider=lambda: self.soul.status,
-            status_block_provider=_mcp_status_block,
+            status_block_provider=_combined_status_block,
             fast_refresh_provider=_mcp_status_loading,
             background_task_count_provider=_bg_task_count,
             model_capabilities=self.soul.model_capabilities or set(),
@@ -805,6 +852,10 @@ class Shell:
             snap = self.soul.status
             runtime = self.soul.runtime if isinstance(self.soul, KimiSoul) else None
             show_thinking_stream = runtime.config.show_thinking_stream if runtime else False
+            bench_model_display = model_display_name(
+                self.soul.model_name,
+                runtime.llm.model_config if runtime and runtime.llm else None,
+            )
             # Capture view reference via closure — _clear_active_view sets
             # _active_view=None inside visualize()'s finally (before run_soul
             # returns), so we must capture the view object independently.
@@ -835,6 +886,7 @@ class Shell:
                     on_view_ready=_on_view_ready,
                     on_view_closed=self._clear_active_view,
                     show_thinking_stream=show_thinking_stream,
+                    benchmark_model_display_name=bench_model_display,
                 ),
                 cancel_event,
                 runtime.session.wire_file if runtime else None,
@@ -887,6 +939,7 @@ class Shell:
                         on_view_ready=_on_view_ready,
                         on_view_closed=self._clear_active_view,
                         show_thinking_stream=show_thinking_stream,
+                        benchmark_model_display_name=bench_model_display,
                     ),
                     cancel_event,
                     runtime.session.wire_file if runtime else None,
@@ -908,6 +961,9 @@ class Shell:
                 for msg in pending:
                     console.print(f"[yellow]Queued message dropped: {msg.command}[/yellow]")
                 pending.clear()
+            from kimi_cli.benchmark.orchestrator import after_soul_turn_benchmark_hook
+
+            await after_soul_turn_benchmark_hook(self.soul)
             return True
         except LLMNotSet:
             logger.exception("LLM not set:")
@@ -958,6 +1014,11 @@ class Shell:
                 )
         except MaxStepsReached as e:
             logger.warning("Max steps reached: {n_steps}", n_steps=e.n_steps)
+            if is_benchmark_mode():
+                logger.warning(
+                    "benchmark: same as print mode — max_steps_per_turn (per user turn), "
+                    "not subject HTTP cap; see kimi.log for details"
+                )
             console.print(
                 f"[yellow]{e}[/yellow]\n"
                 "[dim]Send another message to continue where it left off.[/dim]"

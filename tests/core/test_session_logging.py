@@ -383,3 +383,37 @@ class TestSubagentRunnerLogging:
             assert result is not None
             assert result.brief == "LLM provider error"
             mock_logger.warning.assert_called()
+
+    async def test_run_soul_checked_ok_when_history_ends_with_tool_after_assistant(self):
+        from types import SimpleNamespace
+
+        from kosong.message import Message
+
+        from kimi_cli.subagents.runner import run_soul_checked
+        from kimi_cli.wire.types import TextPart
+
+        history = [
+            Message(role="user", content="go"),
+            Message(
+                role="assistant",
+                content=[TextPart(text="Exploration summary with enough text for tests.")],
+            ),
+            Message(
+                role="tool",
+                content=[TextPart(text='{"ok": true}')],
+                tool_call_id="call-1",
+            ),
+        ]
+        soul = SimpleNamespace(
+            context=SimpleNamespace(history=history),
+            runtime=SimpleNamespace(),
+        )
+        with patch("kimi_cli.subagents.runner.run_soul", AsyncMock()):
+            result = await run_soul_checked(
+                soul=soul,
+                prompt="x",
+                ui_loop_fn=AsyncMock(),
+                wire_path=Path("/tmp/wire.jsonl"),
+                phase="test",
+            )
+        assert result is None

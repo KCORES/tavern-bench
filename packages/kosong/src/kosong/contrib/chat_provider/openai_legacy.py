@@ -29,6 +29,7 @@ from kosong.chat_provider.openai_common import (
     thinking_effort_to_reasoning_effort,
     tool_to_openai,
 )
+from kosong.chat_provider.raw_logging import append_raw_chat_log
 from kosong.contrib.chat_provider.common import ToolMessageConversion
 from kosong.message import ContentPart, Message, TextPart, ThinkPart, ToolCall, ToolCallPart
 from kosong.tooling import Tool
@@ -38,6 +39,35 @@ if TYPE_CHECKING:
     def type_check(openai_legacy: "OpenAILegacy"):
         _: ChatProvider = openai_legacy
         _: RetryableChatProvider = openai_legacy
+
+
+def _reasoning_field_read_order(reasoning_key: str) -> tuple[str, ...]:
+    """Field names to try when reading reasoning from API objects (delta / message).
+
+    Some gateways stream ``reasoning`` while request history expects ``reasoning_content``,
+    or the reverse. When ``reasoning_key`` is one of these two, try the configured key first
+    then the other. Custom keys are read alone.
+    """
+    if reasoning_key == "reasoning_content":
+        return ("reasoning_content", "reasoning")
+    if reasoning_key == "reasoning":
+        return ("reasoning", "reasoning_content")
+    return (reasoning_key,)
+
+
+def _read_reasoning_text(
+    obj: Any,
+    reasoning_key: str | None,
+    *,
+    preserve_empty_reasoning_content: bool,
+) -> str | None:
+    if not reasoning_key:
+        return None
+    for key in _reasoning_field_read_order(reasoning_key):
+        value = getattr(obj, key, None)
+        if isinstance(value, str) and (value or preserve_empty_reasoning_content):
+            return value
+    return None
 
 
 class OpenAILegacy:
@@ -77,6 +107,7 @@ class OpenAILegacy:
         stream: bool = True,
         reasoning_key: str | None = None,
         tool_message_conversion: ToolMessageConversion | None = None,
+        preserve_empty_reasoning_content: bool = False,
         **client_kwargs: Any,
     ):
         """
@@ -84,6 +115,13 @@ class OpenAILegacy:
 
         To support OpenAI-compatible APIs that inject reasoning content in a extra field in
         the message, such as `{"reasoning": ...}`, `reasoning_key` can be set to the key name.
+        For the standard pair ``reasoning`` / ``reasoning_content``, incoming responses are
+        read from either field (primary is ``reasoning_key``); outgoing requests still use
+        only ``reasoning_key``.
+
+        When ``preserve_empty_reasoning_content`` is true, empty-string reasoning from
+        ``ThinkPart`` or from API deltas is kept so it round-trips on the wire (some gateways
+        require the field even when empty).
         """
         self.model = model
         self.stream = stream
@@ -99,6 +137,7 @@ class OpenAILegacy:
         self._reasoning_effort: ReasoningEffort | Omit = omit
         self._reasoning_key = reasoning_key
         self._tool_message_conversion: ToolMessageConversion | None = tool_message_conversion
+        self._preserve_empty_reasoning_content = preserve_empty_reasoning_content
         self._generation_kwargs: OpenAILegacy.GenerationKwargs = {}
 
     @property
@@ -138,18 +177,63 @@ class OpenAILegacy:
             if has_think_part:
                 reasoning_effort = "medium"
 
+        openai_tools = [tool_to_openai(tool) for tool in tools]
+        stream_options = {"include_usage": True} if self.stream else omit
+        request_payload: dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "tools": openai_tools,
+            "stream": self.stream,
+            "stream_options": stream_options,
+            "reasoning_effort": reasoning_effort,
+            **generation_kwargs,
+        }
+        append_raw_chat_log(
+            provider=self.name,
+            model=self.model,
+            event="request",
+            payload=request_payload,
+            stream=self.stream,
+            env_var="KIMI_BENCHMARK_RAW_REQUEST_JSONL",
+        )
+
         try:
             response = await self.client.chat.completions.create(
                 model=self.model,
                 messages=messages,
-                tools=(tool_to_openai(tool) for tool in tools),
+                tools=openai_tools,
                 stream=self.stream,
-                stream_options={"include_usage": True} if self.stream else omit,
+                stream_options=stream_options,
                 reasoning_effort=reasoning_effort,
                 **generation_kwargs,
             )
-            return OpenAILegacyStreamedMessage(response, self._reasoning_key)
+            if isinstance(response, ChatCompletion):
+                append_raw_chat_log(
+                    provider=self.name,
+                    model=self.model,
+                    event="response",
+                    payload=response,
+                    stream=False,
+                )
+            return OpenAILegacyStreamedMessage(
+                response,
+                self._reasoning_key,
+                self.model,
+                preserve_empty_reasoning_content=self._preserve_empty_reasoning_content,
+            )
         except (OpenAIError, httpx.HTTPError) as e:
+            append_raw_chat_log(
+                provider=self.name,
+                model=self.model,
+                event="error",
+                payload={
+                    "type": type(e).__name__,
+                    "message": str(e),
+                    "status_code": getattr(e, "status_code", None),
+                    "body": getattr(e, "body", None),
+                },
+                stream=self.stream,
+            )
             raise convert_error(e) from e
 
     def on_retryable_error(self, error: BaseException) -> bool:
@@ -200,9 +284,11 @@ class OpenAILegacy:
         # See https://cdn.openai.com/spec/model-spec-2024-05-08.html#definitions
         message = message.model_copy(deep=True)
         reasoning_content: str = ""
+        had_think_part = False
         content: list[ContentPart] = []
         for part in message.content:
             if isinstance(part, ThinkPart):
+                had_think_part = True
                 reasoning_content += part.think
             else:
                 content.append(part)
@@ -213,16 +299,26 @@ class OpenAILegacy:
         else:
             message.content = content
         dumped_message = message.model_dump(exclude_none=True)
-        if reasoning_content and self._reasoning_key:
-            dumped_message[self._reasoning_key] = reasoning_content
+        if self._reasoning_key:
+            if reasoning_content:
+                dumped_message[self._reasoning_key] = reasoning_content
+            elif self._preserve_empty_reasoning_content and had_think_part:
+                dumped_message[self._reasoning_key] = ""
         return cast(ChatCompletionMessageParam, dumped_message)
 
 
 class OpenAILegacyStreamedMessage:
     def __init__(
-        self, response: ChatCompletion | AsyncStream[ChatCompletionChunk], reasoning_key: str | None
+        self,
+        response: ChatCompletion | AsyncStream[ChatCompletionChunk],
+        reasoning_key: str | None,
+        model: str = "",
+        *,
+        preserve_empty_reasoning_content: bool = False,
     ):
         self._reasoning_key: str | None = reasoning_key
+        self._model = model
+        self._preserve_empty_reasoning_content = preserve_empty_reasoning_content
         if isinstance(response, ChatCompletion):
             self._iter = self._convert_non_stream_response(response)
         else:
@@ -266,9 +362,14 @@ class OpenAILegacyStreamedMessage:
         self._usage = response.usage
         message = response.choices[0].message
         reasoning_key = self._reasoning_key
-        if reasoning_key and (reasoning_content := getattr(message, reasoning_key, None)):
-            assert isinstance(reasoning_content, str)
-            yield ThinkPart(think=reasoning_content)
+        if reasoning_key:
+            reasoning_content = _read_reasoning_text(
+                message,
+                reasoning_key,
+                preserve_empty_reasoning_content=self._preserve_empty_reasoning_content,
+            )
+            if reasoning_content is not None:
+                yield ThinkPart(think=reasoning_content)
         if message.content:
             yield TextPart(text=message.content)
         if message.tool_calls:
@@ -288,6 +389,13 @@ class OpenAILegacyStreamedMessage:
     ) -> AsyncIterator[StreamedMessagePart]:
         try:
             async for chunk in response:
+                append_raw_chat_log(
+                    provider=OpenAILegacy.name,
+                    model=self._model,
+                    event="response_chunk",
+                    payload=chunk,
+                    stream=True,
+                )
                 if chunk.id:
                     self._id = chunk.id
                 if chunk.usage:
@@ -300,9 +408,14 @@ class OpenAILegacyStreamedMessage:
 
                 # convert thinking content
                 reasoning_key = self._reasoning_key
-                if reasoning_key and (reasoning_content := getattr(delta, reasoning_key, None)):
-                    assert isinstance(reasoning_content, str)
-                    yield ThinkPart(think=reasoning_content)
+                if reasoning_key:
+                    reasoning_content = _read_reasoning_text(
+                        delta,
+                        reasoning_key,
+                        preserve_empty_reasoning_content=self._preserve_empty_reasoning_content,
+                    )
+                    if reasoning_content is not None:
+                        yield ThinkPart(think=reasoning_content)
 
                 # convert text content
                 if delta.content:

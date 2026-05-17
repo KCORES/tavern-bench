@@ -18,6 +18,7 @@ from kosong.message import Message
 from rich import print
 
 from kimi_cli.background.models import is_terminal_status
+from kimi_cli.benchmark.runtime import is_benchmark_mode
 from kimi_cli.cli import ExitCode, InputFormat, OutputFormat
 from kimi_cli.soul import (
     LLMNotSet,
@@ -98,6 +99,10 @@ class Print:
                         runtime.session.wire_file if runtime else None,
                         runtime,
                     )
+
+                    from kimi_cli.benchmark.status import log_benchmark_status_degraded
+
+                    log_benchmark_status_degraded()
 
                     # In one-shot text mode the process exits after this
                     # function returns, which would kill still-running
@@ -421,6 +426,13 @@ class Print:
             return self._classify_provider_error(e)
         except MaxStepsReached as e:
             logger.warning("Max steps reached: {n_steps}", n_steps=e.n_steps)
+            if is_benchmark_mode():
+                logger.warning(
+                    "benchmark: MaxStepsReached is from config max_steps_per_turn (tool/LLM "
+                    "rounds in one user turn), not KIMI_BENCHMARK_MAX_SUBJECT_STEPS. "
+                    "Increase loop_control.max_steps_per_turn if the model needs more rounds "
+                    "before stopping."
+                )
             print(str(e))
             return ExitCode.FAILURE
         except RunCancelled:

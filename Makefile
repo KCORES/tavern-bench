@@ -96,12 +96,15 @@ check-web: ## Run linting and type checks for web.
 		echo "npm not found. Install Node.js (npm) to run web checks."; \
 		exit 1; \
 	fi
-.PHONY: test test-kimi-cli test-kosong test-pykaos test-kimi-sdk
+.PHONY: test test-kimi-cli test-kosong test-pykaos test-kimi-sdk benchmark-reports-integration-sillytavern
 test: test-kimi-cli test-kosong test-pykaos test-kimi-sdk ## Run all test suites.
 test-kimi-cli: ## Run Kimi Code CLI tests.
 	@echo "==> Running Kimi Code CLI tests"
 	@uv run pytest tests -vv
 	@uv run pytest tests_e2e -vv
+benchmark-reports-integration-sillytavern: ## Opt-in: ``kimi benchmark reports`` on SillyTavern sandbox (needs node_modules + state.json).
+	@echo "==> SillyTavern reports integration (set KIMI_SILLYTAVERN_BENCHMARK_SANDBOX to override path)"
+	@KIMI_INTEGRATION_SILLYTAVERN_REPORTS=1 uv run pytest tests/test_benchmark_reports_sillytavern_integration.py -vv
 test-kosong: ## Run kosong tests (including doctests).
 	@echo "==> Running kosong tests"
 	@uv run --project packages/kosong --directory packages/kosong pytest --doctest-modules -vv

@@ -1,174 +1,101 @@
-# Kimi Code CLI
+# tavern-bench
 
-[![Commit Activity](https://img.shields.io/github/commit-activity/w/MoonshotAI/kimi-cli)](https://github.com/MoonshotAI/kimi-cli/graphs/commit-activity)
-[![Checks](https://img.shields.io/github/check-runs/MoonshotAI/kimi-cli/main)](https://github.com/MoonshotAI/kimi-cli/actions)
-[![Version](https://img.shields.io/pypi/v/kimi-cli)](https://pypi.org/project/kimi-cli/)
-[![Downloads](https://img.shields.io/pypi/dw/kimi-cli)](https://pypistats.org/packages/kimi-cli)
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/MoonshotAI/kimi-cli)
+![cover](./assets/images/cover.jpg)
 
-[Kimi Code](https://www.kimi.com/code/) | [Documentation](https://moonshotai.github.io/kimi-cli/en/) | [文档](https://moonshotai.github.io/kimi-cli/zh/)
+**tavern-bench** KCORES 大模型软件工程能力测试框架  
 
-Kimi Code CLI is an AI agent that runs in the terminal, helping you complete software development tasks and terminal operations. It can read and edit code, execute shell commands, search and fetch web pages, and autonomously plan and adjust actions during execution.
+本项目基于 [Kimi Code CLI](https://github.com/MoonshotAI/kimi-cli) 改造：在独立沙箱里让**被测模型**通过终端 Agent（`kimi`）阅读需求、修改代码；再用**测试驱动模型（driver）**与自动化 harness 评估实现质量. **核心指标是被测模型的工程能力**（能否在真实仓库约束下交付可运行、可验收的改动）, 而非单次对话得分. 
 
-## Getting Started
+---
 
-See [Getting Started](https://moonshotai.github.io/kimi-cli/en/guides/getting-started.html) for how to install and start using Kimi Code CLI.
+## 这个项目解决什么问题
 
-## Key Features
+| 角色 | 职责 |
+|------|------|
+| **被测模型（subject）** | 使用本仓库提供的 `kimi` CLI, 在复制的模板工程里做 Plan → 编码 → 工具调用；步数受 `max-steps` 等限制.  |
+| **Driver 模型** | 仅参与编排与评审（计划门禁、继续编码提示、`requirement-checklist.md` 逐文件结构化评审）；**不计入**被测模型 API 步数.  |
+| **模板与验收包** | `benchmark-project-template/` 提供「需求文档 + 可运行工程」；同级 `*-validate` 提供黑盒脚本、`manifest.toml` 与 checklist.  |
 
-### Shell command mode
+一次完整 run 会：复制模板 → 合并 Kimi 配置与 `.env` → 注入需求文档启动被测 Agent →（可选）driver 结构化督促 → 结束时写入 **`.kimi-benchmark/report.json` / `report.md` / `report.html`**（git diff、validate 黑盒/性能、checklist 完成度等）. 
 
-Kimi Code CLI is not only a coding agent, but also a shell. You can switch the shell command mode by pressing `Ctrl-X`. In this mode, you can directly run shell commands without leaving Kimi Code CLI.
+---
 
-![](./docs/media/shell-mode.gif)
+## SillyTavern 模板与 CLI harness 闭环
 
-> [!NOTE]
-> Built-in shell commands like `cd` are not supported yet.
+正式的大型基准模板是 **`benchmark-project-template/SillyTavern-1.17.0`**. 我们为该模板实现了 **`cli/st-cli.mjs`（st-cli）**：
 
-### VS Code extension
+- 可启动**嵌入式 SillyTavern**（本机随机回环端口）, 无需浏览器即可对接 **`/api/harness`**. 
+- **`stdio` 模式**：通过标准输入输出收发 **NDJSON**, 与被测 Agent 的工具调用循环衔接, 覆盖 numeric tools、回合与自检场景（协议见模板内 `DOCUMENTS/harness-protocol.md`）. 
 
-Kimi Code CLI can be integrated with [Visual Studio Code](https://code.visualstudio.com/) via the [Kimi Code VS Code Extension](https://marketplace.visualstudio.com/items?itemName=moonshot-ai.kimi-code).
+这样一来, 被测模型可以通过 **CLI + stdio** 持续与 SillyTavern 交互, 配合校验包 **`SillyTavern-1.17.0-validate`**（npm、smoke、numeric selftest、stdio 场景脚本等）, 形成从「改代码」到「黑盒断言」的 **harness 闭环**. 校验包侧的稳定需求 ID（如 `ST-BB-*`）由 driver 对照 `requirement-checklist.md` 评审；验收逻辑不与被测模型共享「标准答案式」的具体实现提示. 
 
-![VS Code Extension](./docs/media/vscode.png)
+更小规模的冒烟模板见 **`hello-world`** / **`hello-world-validate`**. 
 
-### IDE integration via ACP
+---
 
-Kimi Code CLI supports [Agent Client Protocol] out of the box. You can use it together with any ACP-compatible editor or IDE.
+## 快速开始
 
-[Agent Client Protocol]: https://github.com/agentclientprotocol/agent-client-protocol
+**环境**：Python 3.12+, 推荐使用 **uv**. 
 
-To use Kimi Code CLI with ACP clients, make sure to run Kimi Code CLI in the terminal and send `/login` to complete the login first. Then, you can configure your ACP client to start Kimi Code CLI as an ACP agent server with command `kimi acp`.
-
-For example, to use Kimi Code CLI with [Zed](https://zed.dev/) or [JetBrains](https://blog.jetbrains.com/ai/2025/12/bring-your-own-ai-agent-to-jetbrains-ides/), add the following configuration to your `~/.config/zed/settings.json` or `~/.jetbrains/acp.json` file:
-
-```json
-{
-  "agent_servers": {
-    "Kimi Code CLI": {
-      "type": "custom",
-      "command": "kimi",
-      "args": ["acp"],
-      "env": {}
-    }
-  }
-}
+```bash
+uv sync --all-extras --all-packages
 ```
 
-Then you can create Kimi Code CLI threads in IDE's agent panel.
+复制 **`.env.example`** 为仓库根或沙箱内的 **`.env`**, 填写 **`BENCHMARK_SUBJECT_*`**（被测模型）与 **`BENCHMARK_DRIVER_*`**（driver）；细则见 [`.env.example`](.env.example) 与 [`DOCUMENTS/benchmark-spec.md`](DOCUMENTS/benchmark-spec.md). 
 
-![](./docs/media/acp-integration.gif)
+**发起一次 benchmark**（示例）：
 
-### Zsh integration
-
-You can use Kimi Code CLI together with Zsh, to empower your shell experience with AI agent capabilities.
-
-Install the [zsh-kimi-cli](https://github.com/MoonshotAI/zsh-kimi-cli) plugin via:
-
-```sh
-git clone https://github.com/MoonshotAI/zsh-kimi-cli.git \
-  ${ZSH_CUSTOM:-~/.oh-my-zsh/custom}/plugins/kimi-cli
+```bash
+uv run kimi benchmark run \
+  --template benchmark-project-template/SillyTavern-1.17.0 \
+  --project-name bench \
+  --model-slug your-model-id \
+  --reasoning-effort high \
+  --requirements benchmark-project-template/SillyTavern-1.17.0/DOCUMENTS/requirement-document.md
 ```
 
-> [!NOTE]
-> If you are using a plugin manager other than Oh My Zsh, you may need to refer to the plugin's README for installation instructions.
+沙箱目录默认为 `benchmark-<project>-<model>-<effort>-<utc-time>/`. 更多参数（`--dest-parent`、`--max-steps`、`--config-file` 等）见：
 
-Then add `kimi-cli` to your Zsh plugin list in `~/.zshrc`:
-
-```sh
-plugins=(... kimi-cli)
+```bash
+uv run kimi benchmark run --help
 ```
 
-After restarting Zsh, you can switch to agent mode by pressing `Ctrl-X`.
+**仅重跑评估阶段**（不再起被测 Kimi 子进程）：
 
-### MCP support
-
-Kimi Code CLI supports MCP (Model Context Protocol) tools.
-
-**`kimi mcp` sub-command group**
-
-You can manage MCP servers with `kimi mcp` sub-command group. For example:
-
-```sh
-# Add streamable HTTP server:
-kimi mcp add --transport http context7 https://mcp.context7.com/mcp --header "CONTEXT7_API_KEY: ctx7sk-your-key"
-
-# Add streamable HTTP server with OAuth authorization:
-kimi mcp add --transport http --auth oauth linear https://mcp.linear.app/mcp
-
-# Add stdio server:
-kimi mcp add --transport stdio chrome-devtools -- npx chrome-devtools-mcp@latest
-
-# List added MCP servers:
-kimi mcp list
-
-# Remove an MCP server:
-kimi mcp remove chrome-devtools
-
-# Authorize an MCP server:
-kimi mcp auth linear
+```bash
+uv run kimi benchmark reports ./benchmarks/<your-sandbox-dir>
 ```
 
-**Ad-hoc MCP configuration**
+一键脚本（新开或续跑）见 [`scripts/run_benchmark.py`](scripts/run_benchmark.py), 完整操作说明见 **[`USAGE.md`](USAGE.md)**. 
 
-Kimi Code CLI also supports ad-hoc MCP server configuration via CLI option.
+---
 
-Given an MCP config file in the well-known MCP config format like the following:
+## 产物与可视化报告
 
-```json
-{
-  "mcpServers": {
-    "context7": {
-      "url": "https://mcp.context7.com/mcp",
-      "headers": {
-        "CONTEXT7_API_KEY": "YOUR_API_KEY"
-      }
-    },
-    "chrome-devtools": {
-      "command": "npx",
-      "args": ["-y", "chrome-devtools-mcp@latest"]
-    }
-  }
-}
-```
+每次运行或 `benchmark reports` 后, 在沙箱 **`.kimi-benchmark/`** 下可查看：
 
-Run `kimi` with `--mcp-config-file` option to connect to the specified MCP servers:
+| 文件 | 说明 |
+|------|------|
+| `report.json` | 结构化结果：`metrics`、`api_efficiency`、`diff_summary`、`blackbox` / `performance` / `anti_cheat`、`checklist_driver_review` 与聚合完成度等.  |
+| `report.md` | 人类可读的 Markdown 摘要.  |
+| `report.html` | 本地静态页（需在同目录下用 `python -m http.server` 等方式访问）, 从 `report.json`（及可选 `state.json`）渲染仪表盘.  |
 
-```sh
-kimi --mcp-config-file /path/to/mcp.json
-```
+---
 
-### More
+## 文档索引
 
-See more features in the [Documentation](https://moonshotai.github.io/kimi-cli/en/).
+| 文档 | 内容 |
+|------|------|
+| [`USAGE.md`](USAGE.md) | 中文使用说明：配置优先级、`benchmark run` / `reports`、MCP、续跑、`run_benchmark.py`.  |
+| [`DOCUMENTS/benchmark-spec.md`](DOCUMENTS/benchmark-spec.md) | 配置合并、子进程环境变量、driver JSON、报告字段与 validate 布局.  |
+| [`DOCUMENTS/original-prompt.md`](DOCUMENTS/original-prompt.md) | 早期需求与设计初衷.  |
+| [`AGENTS.md`](AGENTS.md) | 仓库架构、`make prepare` / `make test`、开发约定（上游 Kimi CLI 工作流仍以该文件为准）.  |
 
-## Development
+---
 
-To develop Kimi Code CLI, run:
+## 开发与上游关系
 
-```sh
-git clone https://github.com/MoonshotAI/kimi-cli.git
-cd kimi-cli
+- **Python 包名**仍为上游风格的 **`kimi-cli`**, 命令行入口为 **`kimi`** / **`kimi-cli`**. 
+- 日常格式、测试与检查：`make prepare`、`make format`、`make check`、`make test`（详见 [`AGENTS.md`](AGENTS.md)）. 
 
-make prepare  # prepare the development environment
-```
-
-Then you can start working on Kimi Code CLI.
-
-Refer to the following commands after you make changes:
-
-```sh
-uv run kimi  # run Kimi Code CLI
-
-make format  # format code
-make check  # run linting and type checking
-make test  # run tests
-make test-kimi-cli  # run Kimi Code CLI tests only
-make test-kosong  # run kosong tests only
-make test-pykaos  # run pykaos tests only
-make build-web  # build the web UI and sync it into the package (requires Node.js/npm)
-make build  # build python packages
-make build-bin  # build standalone binary
-make help  # show all make targets
-```
-
-Note: `make build` and `make build-bin` automatically run `make build-web` to embed the web UI.
+**tavern-bench** 强调：在同一套可重复模板与 harness 下, 公平对比不同被测模型的**工程交付能力**；SillyTavern CLI 模式是其中最重要的一条「真实软件」闭环. 

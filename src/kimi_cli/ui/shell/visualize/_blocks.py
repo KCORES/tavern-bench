@@ -604,8 +604,14 @@ class _NotificationBlock:
 
 
 class _StatusBlock:
-    def __init__(self, initial: StatusUpdate) -> None:
+    def __init__(
+        self,
+        initial: StatusUpdate,
+        *,
+        benchmark_model_display_name: str = "",
+    ) -> None:
         self.text = Text("", justify="right")
+        self._benchmark_model_display_name = benchmark_model_display_name
         self._context_usage: float = 0.0
         self._context_tokens: int = 0
         self._max_context_tokens: int = 0
@@ -621,9 +627,23 @@ class _StatusBlock:
             self._context_tokens = status.context_tokens
         if status.max_context_tokens is not None:
             self._max_context_tokens = status.max_context_tokens
-        if status.context_usage is not None:
-            self.text.plain = format_context_status(
-                self._context_usage,
-                self._context_tokens,
-                self._max_context_tokens,
+        if status.context_usage is None:
+            return
+        from kimi_cli.benchmark.runtime import is_benchmark_mode
+        from kimi_cli.benchmark.status import format_benchmark_bottom_right_context_line
+
+        if is_benchmark_mode():
+            bench = format_benchmark_bottom_right_context_line(
+                model_display_name=self._benchmark_model_display_name,
+                context_usage=self._context_usage,
+                context_tokens=self._context_tokens,
+                max_context_tokens=self._max_context_tokens,
             )
+            if bench is not None:
+                self.text.plain = bench
+                return
+        self.text.plain = format_context_status(
+            self._context_usage,
+            self._context_tokens,
+            self._max_context_tokens,
+        )

@@ -2015,6 +2015,22 @@ class CustomPromptSession:
         return delegate.running_prompt_accepts_submission()
 
     async def _prompt_once(self, *, append_history: bool | None) -> UserInput:
+        from kimi_cli.benchmark.runtime import is_benchmark_mode, try_dequeue_user_text
+
+        if is_benchmark_mode():
+            injected = try_dequeue_user_text()
+            if injected is not None:
+                command = injected.replace("\x00", "")
+                command = sanitize_surrogates(command)
+                was_running = self.running_prompt_accepts_submission()
+                self._last_submission_was_running = was_running
+                if append_history is None:
+                    append_history = not was_running
+                if append_history:
+                    self._append_history_entry(command)
+                self._tip_rotation_index += 1
+                return self._build_user_input(command)
+
         placeholder = None
         if (delegate := self._active_prompt_delegate()) is not None:
             placeholder = delegate.running_prompt_placeholder()
@@ -2210,13 +2226,22 @@ class CustomPromptSession:
             return None
         return self._tips[self._tip_rotation_index % len(self._tips)]
 
-    @staticmethod
-    def _render_right_span(status: StatusSnapshot) -> str:
+    def _render_right_span(self, status: StatusSnapshot) -> str:
         current_toast = _current_toast("right")
-        if current_toast is None:
-            return format_context_status(
-                status.context_usage,
-                status.context_tokens,
-                status.max_context_tokens,
-            )
-        return current_toast.message
+        if current_toast is not None:
+            return current_toast.message
+        from kimi_cli.benchmark.status import format_benchmark_bottom_right_context_line
+
+        bench_line = format_benchmark_bottom_right_context_line(
+            model_display_name=self._model_name or "",
+            context_usage=status.context_usage,
+            context_tokens=status.context_tokens,
+            max_context_tokens=status.max_context_tokens,
+        )
+        if bench_line is not None:
+            return bench_line
+        return format_context_status(
+            status.context_usage,
+            status.context_tokens,
+            status.max_context_tokens,
+        )

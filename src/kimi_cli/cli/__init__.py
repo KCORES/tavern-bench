@@ -203,6 +203,35 @@ def kimi(
             help="Start in plan mode. Default: no.",
         ),
     ] = False,
+    enable_benchmark: Annotated[
+        bool,
+        typer.Option(
+            "--benchmark",
+            help=(
+                "Enable benchmark harness (KIMI_BENCHMARK_MODE=1): subject HTTP step counting, "
+                "JSONL snapshots, inject queue. Pair with --benchmark-max-subject-steps / "
+                "--benchmark-context-jsonl or env vars."
+            ),
+        ),
+    ] = False,
+    benchmark_max_subject_steps: Annotated[
+        int | None,
+        typer.Option(
+            "--benchmark-max-subject-steps",
+            min=1,
+            help=(
+                "Sets KIMI_BENCHMARK_MAX_SUBJECT_STEPS when no BENCHMARK_MAX_SUBJECT_STEPS in env; "
+                "otherwise .env BENCHMARK_MAX_SUBJECT_STEPS wins."
+            ),
+        ),
+    ] = None,
+    benchmark_context_jsonl: Annotated[
+        Path | None,
+        typer.Option(
+            "--benchmark-context-jsonl",
+            help="Sets KIMI_BENCHMARK_CONTEXT_JSONL (file may not exist yet).",
+        ),
+    ] = None,
     prompt: Annotated[
         str | None,
         typer.Option(
@@ -384,6 +413,18 @@ def kimi(
     # Redirection is installed later, right before KimiCLI.create(), so that
     # MCP server stderr noise is captured into logs from the start.
     enable_logging(debug, redirect_stderr=False)
+
+    from kimi_cli.benchmark.cli_env import (
+        apply_benchmark_cli_flags_to_environ,
+        init_benchmark_queue_if_enabled,
+    )
+
+    apply_benchmark_cli_flags_to_environ(
+        enable_benchmark=enable_benchmark,
+        max_subject_steps=benchmark_max_subject_steps,
+        context_jsonl=benchmark_context_jsonl,
+    )
+    init_benchmark_queue_if_enabled()
 
     def _emit_fatal_error(message: str) -> None:
         # Prefer writing to the original stderr fd even if we later redirect fd=2.

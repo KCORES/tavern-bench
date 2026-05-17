@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from kosong.chat_provider import APIStatusError, ChatProviderError
 from kosong.tooling import ToolError, ToolOk, ToolReturnValue
@@ -60,6 +61,23 @@ class SoulRunFailure:
 
     message: str
     brief: str
+
+
+def _find_last_assistant_message(history: Sequence[Any]) -> Any | None:
+    for msg in reversed(history):
+        if getattr(msg, "role", None) == "assistant":
+            return msg
+    return None
+
+
+def _last_assistant_summary_text(history: Sequence[Any]) -> str:
+    msg = _find_last_assistant_message(history)
+    if msg is None:
+        return ""
+    try:
+        return msg.extract_text(sep="\n")
+    except Exception:
+        return ""
 
 
 async def run_soul_checked(
@@ -131,10 +149,30 @@ async def run_soul_checked(
         )
 
     context = soul.context
-    if not context.history or context.history[-1].role != "assistant":
+    history = context.history
+    if not history:
         return SoulRunFailure(
-            message="The agent did not produce a valid assistant response.",
+            message="The agent did not produce a valid assistant response (empty history).",
             brief="Invalid agent result",
+        )
+    last = history[-1]
+    last_asst = _find_last_assistant_message(history)
+    if last_asst is None:
+        lr = getattr(last, "role", "?")
+        return SoulRunFailure(
+            message=(
+                "The agent did not produce any assistant message in this run "
+                f"(history_len={len(history)}, last_role={lr})."
+            ),
+            brief="Invalid agent result",
+        )
+    if getattr(last, "role", None) != "assistant":
+        tail = [getattr(m, "role", "?") for m in history[-5:]]
+        logger.warning(
+            "Subagent: history ends with role={lr}, not assistant; "
+            "using last assistant message for tool result (recent_roles={tail})",
+            lr=getattr(last, "role", "?"),
+            tail=tail,
         )
     return None
 
@@ -155,7 +193,7 @@ async def run_with_summary_continuation(
     if failure is not None:
         return None, failure
 
-    final_response = soul.context.history[-1].extract_text(sep="\n")
+    final_response = _last_assistant_summary_text(soul.context.history)
     remaining = SUMMARY_CONTINUATION_ATTEMPTS
     while remaining > 0 and len(final_response) < SUMMARY_MIN_LENGTH:
         remaining -= 1
@@ -168,7 +206,7 @@ async def run_with_summary_continuation(
         )
         if failure is not None:
             return None, failure
-        final_response = soul.context.history[-1].extract_text(sep="\n")
+        final_response = _last_assistant_summary_text(soul.context.history)
 
     return final_response, None
 

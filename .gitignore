@@ -45,3 +45,16 @@ static/
 .memo/
 .entire
 .claude
+
+# benchmark env
+.env*
+
+# vibe coding
+.cursor/
+.specstory/
+
+# Benchmark project template
+benchmark-project-template/
+
+# Benchmark results
+benchmarks/

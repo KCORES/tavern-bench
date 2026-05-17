@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
@@ -20,7 +21,13 @@ from kosong.chat_provider import (
     RetryableChatProvider,
 )
 from kosong.message import Message
-from tenacity import RetryCallState, retry_if_exception, stop_after_attempt, wait_exponential_jitter
+from tenacity import (
+    RetryCallState,
+    retry_if_exception,
+    stop_after_attempt,
+    wait_exponential_jitter,
+    wait_fixed,
+)
 
 from kimi_cli.approval_runtime import (
     ApprovalSource,
@@ -29,6 +36,9 @@ from kimi_cli.approval_runtime import (
     set_current_approval_source,
 )
 from kimi_cli.background import build_active_task_snapshot
+from kimi_cli.benchmark.metrics import get_benchmark_metrics
+from kimi_cli.benchmark.runtime import is_benchmark_mode
+from kimi_cli.benchmark.step_limit import BenchmarkStepLimitExceeded
 from kimi_cli.hooks.engine import HookEngine
 from kimi_cli.llm import ModelCapability
 from kimi_cli.notifications import (
@@ -468,6 +478,14 @@ class KimiSoul:
 
     async def _checkpoint(self):
         await self._context.checkpoint(self._checkpoint_with_user_message)
+        ctx_path = os.environ.get("KIMI_BENCHMARK_CONTEXT_JSONL")
+        if ctx_path:
+            from pathlib import Path
+
+            from kimi_cli.benchmark.checkpoint import append_context_snapshot
+
+            snap = [m.model_dump(mode="json") for m in self._context.history]
+            append_context_snapshot(Path(ctx_path), snap)
 
     def steer(self, content: str | list[ContentPart]) -> None:
         """Queue a steer message for injection into the current turn."""
@@ -771,6 +789,14 @@ class KimiSoul:
         while True:
             step_no += 1
             if step_no > self._loop_control.max_steps_per_turn:
+                if is_benchmark_mode():
+                    logger.warning(
+                        "benchmark: max_steps_per_turn exceeded (one user-turn inner loop) "
+                        "inner_step={sn} limit={lim} cwd={cwd}; raising MaxStepsReached",
+                        sn=step_no,
+                        lim=self._loop_control.max_steps_per_turn,
+                        cwd=str(Path.cwd()),
+                    )
                 raise MaxStepsReached(self._loop_control.max_steps_per_turn)
 
             self._current_step_no = step_no
@@ -803,6 +829,24 @@ class KimiSoul:
                 step_outcome = await self._step()
             except BackToTheFuture as e:
                 back_to_the_future = e
+            except BenchmarkStepLimitExceeded as e:
+                m = get_benchmark_metrics()
+                logger.warning(
+                    "benchmark: BenchmarkStepLimitExceeded (max_http={mx}) "
+                    "subject_http_steps={h} llm_recorded_steps={lr} inner_agent_step={sn} "
+                    "cwd={cwd}; interrupting turn (no wrap-up generate)",
+                    mx=e.max_steps,
+                    h=m.subject_http_steps,
+                    lr=m.subject_llm_steps_recorded,
+                    sn=step_no,
+                    cwd=str(Path.cwd()),
+                )
+                wire_send(StepInterrupted())
+                return TurnOutcome(
+                    stop_reason="no_tool_calls",
+                    final_message=None,
+                    step_count=step_no,
+                )
             except Exception as e:
                 # any other exception should interrupt the step
                 req_id = getattr(e, "request_id", None)
@@ -931,8 +975,8 @@ class KimiSoul:
         @tenacity.retry(
             retry=retry_if_exception(self._is_retryable_error),
             before_sleep=partial(self._retry_log, "step"),
-            wait=wait_exponential_jitter(initial=0.3, max=5, jitter=0.5),
-            stop=stop_after_attempt(self._loop_control.max_retries_per_step),
+            wait=self._llm_retry_wait(),
+            stop=self._llm_retry_stop(),
             reraise=True,
         )
         async def _kosong_step_with_retry() -> StepResult:
@@ -946,6 +990,13 @@ class KimiSoul:
         result = await _kosong_step_with_retry()
         llm_elapsed = time.monotonic() - t0
         usage = result.usage
+        if os.environ.get("KIMI_BENCHMARK_MODE", "").strip().lower() in {"1", "true", "yes"}:
+            from kimi_cli.benchmark.metrics import get_benchmark_metrics
+
+            m = get_benchmark_metrics()
+            for tc in result.tool_calls:
+                m.record_tool_call(tc.function.name)
+            m.record_subject_llm_step(llm_elapsed, usage)
         logger.info(
             "LLM step completed in {elapsed:.1f}s (input={input_tokens}, output={output_tokens})",
             elapsed=llm_elapsed,
@@ -1067,8 +1118,8 @@ class KimiSoul:
         @tenacity.retry(
             retry=retry_if_exception(self._is_retryable_error),
             before_sleep=partial(self._retry_log, "compaction"),
-            wait=wait_exponential_jitter(initial=0.3, max=5, jitter=0.5),
-            stop=stop_after_attempt(self._loop_control.max_retries_per_step),
+            wait=self._llm_retry_wait(),
+            stop=self._llm_retry_stop(),
             reraise=True,
         )
         async def _compact_with_retry() -> CompactionResult:
@@ -1158,8 +1209,25 @@ class KimiSoul:
         _hook_task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
 
     @staticmethod
-    def _is_retryable_error(exception: BaseException) -> bool:
+    def _llm_retry_wait():
+        if is_benchmark_mode():
+            from kimi_cli.benchmark.config_merge import subject_retry_interval_s_from_env
+
+            return wait_fixed(subject_retry_interval_s_from_env())
+        return wait_exponential_jitter(initial=0.3, max=5, jitter=0.5)
+
+    def _llm_retry_stop(self):
+        if is_benchmark_mode():
+            from kimi_cli.benchmark.config_merge import subject_max_retries_from_env
+
+            # Env value counts retries after the initial attempt, matching driver retry config.
+            return stop_after_attempt(subject_max_retries_from_env() + 1)
+        return stop_after_attempt(self._loop_control.max_retries_per_step)
+
+    def _is_retryable_error(self, exception: BaseException) -> bool:
         if isinstance(exception, (APIConnectionError, APITimeoutError)):
+            if is_benchmark_mode():
+                return True
             return not bool(getattr(exception, "_kimi_recovery_exhausted", False))
         if isinstance(exception, APIEmptyResponseError):
             return True
@@ -1223,6 +1291,14 @@ class KimiSoul:
             if not recovered:
                 logger.warning(
                     "Chat provider recovery not available for {name} after {error_type}.",
+                    name=name,
+                    error_type=type(error).__name__,
+                )
+                raise
+            if is_benchmark_mode():
+                logger.info(
+                    "Recovered chat provider during {name} after {error_type}; "
+                    "benchmark subject retry will run after configured interval.",
                     name=name,
                     error_type=type(error).__name__,
                 )

@@ -106,6 +106,7 @@ class _LiveView:
         cancel_event: asyncio.Event | None = None,
         *,
         show_thinking_stream: bool = False,
+        benchmark_model_display_name: str = "",
     ):
         self._cancel_event = cancel_event
         self._show_thinking_stream = show_thinking_stream
@@ -130,7 +131,10 @@ class _LiveView:
         self._current_question_panel: QuestionRequestPanel | None = None
         self._notification_blocks = deque[_NotificationBlock]()
         self._live_notification_blocks = deque[_NotificationBlock](maxlen=MAX_LIVE_NOTIFICATIONS)
-        self._status_block = _StatusBlock(initial_status)
+        self._status_block = _StatusBlock(
+            initial_status,
+            benchmark_model_display_name=benchmark_model_display_name,
+        )
 
         self._need_recompose = False
         self._external_messages: Queue[WireMessage] = Queue()

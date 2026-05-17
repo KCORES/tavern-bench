@@ -20,6 +20,11 @@ class LazySubcommandGroup(typer.core.TyperGroup):
         "plugin": ("kimi_cli.cli.plugin", "cli", "Manage plugins."),
         "vis": ("kimi_cli.cli.vis", "cli", "Run Kimi Agent Tracing Visualizer."),
         "web": ("kimi_cli.cli.web", "cli", "Run Kimi Code CLI web interface."),
+        "benchmark": (
+            "kimi_cli.cli.benchmark",
+            "cli",
+            "Benchmark sandbox (``run``, ``reports``, ``checklist-review``).",
+        ),
     }
     lazy_command_order: tuple[str, ...] = (
         "info",
@@ -28,6 +33,7 @@ class LazySubcommandGroup(typer.core.TyperGroup):
         "plugin",
         "vis",
         "web",
+        "benchmark",
     )
 
     # Click options that support optional values.  When the flag is present
